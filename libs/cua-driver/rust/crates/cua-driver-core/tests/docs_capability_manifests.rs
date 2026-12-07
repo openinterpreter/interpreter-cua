@@ -89,6 +89,10 @@ fn manifest_fences(text: &str) -> Vec<(usize, String)> {
 }
 
 #[test]
+// Fork: the documented examples use POSIX executable paths, which Windows does not
+// treat as absolute; the loader correctly rejects them there. Remove when upstream
+// makes the examples or this test platform-aware.
+#[cfg_attr(windows, ignore = "docs examples use POSIX executable paths")]
 fn documented_capability_manifests_load_in_bounded_mode() {
     let docs = repo_root().join("docs/content/docs/cua-driver");
     // Nix tests the filtered Rust source, which excludes the docs tree.
