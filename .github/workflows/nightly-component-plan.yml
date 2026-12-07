@@ -40,6 +40,7 @@ permissions:
 
 jobs:
   plan:
+    if: github.repository == 'trycua/cua'
     runs-on: ubuntu-latest
     outputs:
       should_build: ${{ steps.plan.outputs.shouldBuild }}
@@ -129,7 +130,8 @@ jobs:
 
   report-attribution-warning:
     needs: plan
-    if: needs.plan.outputs.attribution_issues != '' && needs.plan.outputs.attribution_issues != '[]'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.plan.outputs.attribution_issues != '' && needs.plan.outputs.attribution_issues != '[]')
     runs-on: ubuntu-latest
     permissions:
       contents: read

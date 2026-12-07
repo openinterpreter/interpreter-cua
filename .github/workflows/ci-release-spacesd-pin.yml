@@ -25,7 +25,8 @@ concurrency:
 jobs:
   spacesd-published:
     name: cua-spacesd pin is published
-    if: startsWith(github.head_ref, 'release-please--branches--')
+    if: >-
+      github.repository == 'trycua/cua' && (startsWith(github.head_ref, 'release-please--branches--'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

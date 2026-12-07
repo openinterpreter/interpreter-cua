@@ -40,7 +40,8 @@ env:
 
 jobs:
   fuzz:
-    if: ${{ !startsWith(github.head_ref, 'release-please--branches--') }}
+    if: >-
+      github.repository == 'trycua/cua' && (!startsWith(github.head_ref, 'release-please--branches--'))
     name: ${{ matrix.target }}
     runs-on: ubuntu-latest
     timeout-minutes: 45

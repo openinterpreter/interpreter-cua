@@ -72,12 +72,14 @@ jobs:
   # run in parallel jobs and the doctor jobs below pick up the binaries.
   quick:
     name: quick
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    if: >-
+      github.repository == 'trycua/cua' && ((github.event_name == 'pull_request' || github.event_name == 'merge_group'))
     uses: ./.github/workflows/ci-quick.yml
 
   build:
     needs: quick
-    if: ${{ !failure() && !cancelled() && (!startsWith(github.head_ref, 'release-please--branches--')) && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && (!startsWith(github.head_ref, 'release-please--branches--')) && needs.quick.outputs.skip != 'true')
     name: build ${{ matrix.component }}
     # Built on the release of the image the binaries run in
     # (ghcr.io/trycua/linux:24.04, glibc 2.39): an ubuntu-26.04 build needs
@@ -108,7 +110,8 @@ jobs:
           retention-days: 1
 
   doctor:
-    if: ${{ !failure() && !cancelled() && needs.build.result == 'success' && (!startsWith(github.head_ref, 'release-please--branches--')) && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.build.result == 'success' && (!startsWith(github.head_ref, 'release-please--branches--')) && needs.quick.outputs.skip != 'true')
     name: Image doctor (overlaid cua-spacesd and cua-driver)
     needs: [quick, build]
     runs-on: ubuntu-latest
@@ -154,7 +157,8 @@ jobs:
             PY
 
   stale:
-    if: ${{ !failure() && !cancelled() && needs.build.result == 'success' && (!startsWith(github.head_ref, 'release-please--branches--')) && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.build.result == 'success' && (!startsWith(github.head_ref, 'release-please--branches--')) && needs.quick.outputs.skip != 'true')
     name: The bundled builds are reported stale
     needs: [quick, build]
     runs-on: ubuntu-latest

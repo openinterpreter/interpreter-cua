@@ -55,7 +55,8 @@ env:
 jobs:
   swift:
     # Not on main pushes: those exist to keep the rust lane's cache warm.
-    if: ${{ github.event_name != 'push' && !startsWith(github.head_ref, 'release-please--branches--') }}
+    if: >-
+      github.repository == 'trycua/cua' && (github.event_name != 'push' && !startsWith(github.head_ref, 'release-please--branches--'))
     name: swift blocks
     runs-on: macos-15
     timeout-minutes: 30
@@ -70,7 +71,8 @@ jobs:
 
   kotlin:
     # Not on main pushes: those exist to keep the rust lane's cache warm.
-    if: ${{ github.event_name != 'push' && !startsWith(github.head_ref, 'release-please--branches--') }}
+    if: >-
+      github.repository == 'trycua/cua' && (github.event_name != 'push' && !startsWith(github.head_ref, 'release-please--branches--'))
     name: kotlin blocks
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -84,7 +86,8 @@ jobs:
         run: python3 tests/e2e/cua-sdk/docs/compile_lane.py --lane kotlin
 
   rust:
-    if: ${{ !startsWith(github.head_ref, 'release-please--branches--') }}
+    if: >-
+      github.repository == 'trycua/cua' && (!startsWith(github.head_ref, 'release-please--branches--'))
     name: rust blocks
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -109,7 +112,8 @@ jobs:
 
   driver-manifests:
     # Not on main pushes: those exist to keep the rust lane's cache warm.
-    if: ${{ github.event_name != 'push' && !startsWith(github.head_ref, 'release-please--branches--') }}
+    if: >-
+      github.repository == 'trycua/cua' && (github.event_name != 'push' && !startsWith(github.head_ref, 'release-please--branches--'))
     name: driver capability manifests
     runs-on: ubuntu-latest
     timeout-minutes: 30

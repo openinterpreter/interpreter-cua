@@ -12,7 +12,8 @@ permissions:
 
 jobs:
   installer-compatibility:
-    if: github.event_name != 'merge_group'
+    if: >-
+      github.repository == 'trycua/cua' && (github.event_name != 'merge_group')
     uses: ./.github/workflows/ci-cua-driver-installer-compat.yml
     permissions:
       contents: read
@@ -20,7 +21,8 @@ jobs:
 
   validate:
     needs: installer-compatibility
-    if: always() && github.event_name != 'merge_group'
+    if: >-
+      github.repository == 'trycua/cua' && (always() && github.event_name != 'merge_group')
     runs-on: ubuntu-latest
     steps:
       - name: Require successful installer certification

@@ -45,7 +45,8 @@ concurrency:
 jobs:
   dry-run:
     name: Validate @cua/driver publish bundle
-    if: github.event_name == 'pull_request'
+    if: >-
+      github.repository == 'trycua/cua' && (github.event_name == 'pull_request')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -94,7 +95,8 @@ jobs:
 
   publish:
     name: Publish ${{ inputs.version }} as @${{ inputs.owner }}/driver
-    if: github.event_name == 'workflow_dispatch'
+    if: >-
+      github.repository == 'trycua/cua' && (github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     permissions:
       contents: read

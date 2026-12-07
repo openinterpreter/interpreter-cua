@@ -52,12 +52,14 @@ env:
 jobs:
   quick:
     name: quick
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    if: >-
+      github.repository == 'trycua/cua' && ((github.event_name == 'pull_request' || github.event_name == 'merge_group'))
     uses: ./.github/workflows/ci-quick.yml
 
   static:
     needs: quick
-    if: ${{ !failure() && !cancelled() && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.quick.outputs.skip != 'true')
     name: static cua-spacesd (musl)
     runs-on: ubuntu-latest
     timeout-minutes: 60
@@ -100,7 +102,8 @@ jobs:
   containers:
     name: containers (docker, runc)
     needs: [quick, static]
-    if: ${{ !failure() && !cancelled() && needs.static.result == 'success' && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.static.result == 'success' && needs.quick.outputs.skip != 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:

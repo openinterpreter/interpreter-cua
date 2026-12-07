@@ -73,6 +73,7 @@ concurrency:
 
 jobs:
   source:
+    if: github.repository == 'trycua/cua'
     name: "Resolve exact source"
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -94,7 +95,8 @@ jobs:
           echo "sha=${sha,,}" >> "$GITHUB_OUTPUT"
 
   shared:
-    if: inputs.lane == 'all' || contains(format(',{0},', inputs.lane), ',shared,')
+    if: >-
+      github.repository == 'trycua/cua' && (inputs.lane == 'all' || contains(format(',{0},', inputs.lane), ',shared,'))
     name: "Windows / shared Electron + Tauri"
     needs: source
     runs-on: ${{ inputs.runner }}
@@ -152,7 +154,8 @@ jobs:
           retention-days: 14
 
   native:
-    if: inputs.lane == 'all' || contains(format(',{0},', inputs.lane), ',native,')
+    if: >-
+      github.repository == 'trycua/cua' && (inputs.lane == 'all' || contains(format(',{0},', inputs.lane), ',native,'))
     name: "Windows / native WPF + WinUI3 + WebView2"
     needs: source
     runs-on: ${{ inputs.runner }}
@@ -208,7 +211,8 @@ jobs:
           retention-days: 14
 
   capture:
-    if: inputs.lane == 'all' || contains(format(',{0},', inputs.lane), ',capture,')
+    if: >-
+      github.repository == 'trycua/cua' && (inputs.lane == 'all' || contains(format(',{0},', inputs.lane), ',capture,'))
     name: "Windows / capture and desktop scope"
     needs: source
     runs-on: ${{ inputs.runner }}
@@ -264,7 +268,8 @@ jobs:
           retention-days: 14
 
   installer:
-    if: inputs.lane == 'all' || contains(format(',{0},', inputs.lane), ',installer,')
+    if: >-
+      github.repository == 'trycua/cua' && (inputs.lane == 'all' || contains(format(',{0},', inputs.lane), ',installer,'))
     name: "Windows / installer and update smoke"
     needs: source
     runs-on: windows-latest
@@ -393,7 +398,8 @@ jobs:
           retention-days: 14
 
   summary:
-    if: always()
+    if: >-
+      github.repository == 'trycua/cua' && (always())
     needs: [source, shared, native, capture, installer]
     name: "Windows / matrix summary"
     runs-on: ubuntu-latest
@@ -551,7 +557,8 @@ jobs:
     # replay: per scripts/ci/README.md that replay is not itself a source of
     # behavioral truth, only the GitHub-hosted preflighted-interactive lane is.
     # Manual dispatches and release-gate calls certify the same matrix.
-    if: success() && inputs.lane == 'all'
+    if: >-
+      github.repository == 'trycua/cua' && (success() && inputs.lane == 'all')
     needs: [source, shared, native, capture, installer]
     name: "Windows / canonical certification"
     runs-on: ubuntu-latest

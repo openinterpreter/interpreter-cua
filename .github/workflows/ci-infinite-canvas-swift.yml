@@ -48,12 +48,14 @@ env:
 jobs:
   quick:
     name: quick
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    if: >-
+      github.repository == 'trycua/cua' && ((github.event_name == 'pull_request' || github.event_name == 'merge_group'))
     uses: ./.github/workflows/ci-quick.yml
 
   changes:
     needs: quick
-    if: ${{ !failure() && !cancelled() && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.quick.outputs.skip != 'true')
     name: scope (macOS Swift sample)
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -90,7 +92,8 @@ jobs:
     # The status functions matter: `quick` is skipped on push and schedule, and
     # without them the implicit success() skips this job too, so main never ran
     # it or saved the SDK build cache and every pull request built cold (56 minutes).
-    if: ${{ !failure() && !cancelled() && needs.changes.outputs.run == 'true' && !startsWith(github.head_ref, 'release-please--branches--') && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.changes.outputs.run == 'true' && !startsWith(github.head_ref, 'release-please--branches--') && needs.quick.outputs.skip != 'true')
     name: infinite-canvas-swift (swift test)
     runs-on: macos-26
     # A cold SDK build takes 25 to 56 minutes; main's cache makes it a few.
@@ -125,7 +128,8 @@ jobs:
   # on main and nightly, with its own limit. Nothing in ci-gate reads it.
   bench:
     needs: [quick, changes]
-    if: ${{ !failure() && !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.run == 'true' && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.run == 'true' && needs.quick.outputs.skip != 'true')
     name: infinite-canvas-bench (headless hot paths)
     runs-on: macos-26
     timeout-minutes: 60

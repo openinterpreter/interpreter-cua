@@ -57,6 +57,7 @@ concurrency:
 
 jobs:
   rollout:
+    if: github.repository == 'trycua/cua'
     name: "Rollout ${{ inputs.stage }} (${{ inputs.channel }}, ${{ inputs.platform }}${{ inputs.dry_run && ', dry run' || '' }})"
     runs-on: ubuntu-latest
     timeout-minutes: 10

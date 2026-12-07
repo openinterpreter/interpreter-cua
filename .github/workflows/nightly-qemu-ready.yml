@@ -41,6 +41,7 @@ env:
 
 jobs:
   linux-kvm:
+    if: github.repository == 'trycua/cua'
     name: linux-kvm (${{ matrix.shape }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60

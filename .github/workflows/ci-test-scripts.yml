@@ -106,12 +106,14 @@ permissions:
 jobs:
   quick:
     name: quick
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    if: >-
+      github.repository == 'trycua/cua' && ((github.event_name == 'pull_request' || github.event_name == 'merge_group'))
     uses: ./.github/workflows/ci-quick.yml
 
   macos-uninstall:
     needs: quick
-    if: ${{ !failure() && !cancelled() && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.quick.outputs.skip != 'true')
     name: macOS uninstall regressions
     runs-on: macos-26
     timeout-minutes: 10
@@ -138,7 +140,8 @@ jobs:
 
   windows-uninstall:
     needs: quick
-    if: ${{ !failure() && !cancelled() && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.quick.outputs.skip != 'true')
     runs-on: windows-latest
     timeout-minutes: 5
     permissions:
@@ -156,7 +159,8 @@ jobs:
 
   test:
     needs: quick
-    if: ${{ !failure() && !cancelled() && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.quick.outputs.skip != 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 15
 

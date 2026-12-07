@@ -35,10 +35,8 @@ jobs:
   # Extract version from the triggering workflow or input
   get-version:
     runs-on: ubuntu-latest
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      github.event.workflow_run.conclusion == 'success' ||
-      github.event.workflow_run.conclusion == 'failure'
+    if: >-
+      github.repository == 'trycua/cua' && (github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' || github.event.workflow_run.conclusion == 'failure')
     # A failed post-publish bookkeeping job (installer bump PR) marks the CD run
     # failed even though the release is published. The published-release check
     # below still gates every publish, so a failed run with no published
@@ -134,7 +132,8 @@ jobs:
   # Build wheels for each platform (with bundled binaries)
   build-wheels:
     needs: get-version
-    if: needs.get-version.outputs.should_publish == 'true'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.get-version.outputs.should_publish == 'true')
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -210,6 +209,7 @@ jobs:
   # pypi-promote.yml promotes this release (docs/pypi-publishing.md), so a
   # PyPI outage or the project size cap never leaves a release without wheels.
   attach-wheels:
+    if: github.repository == 'trycua/cua'
     needs: [get-version, build-wheels]
     runs-on: ubuntu-latest
     permissions:
@@ -237,7 +237,8 @@ jobs:
 
   build-npm:
     needs: get-version
-    if: needs.get-version.outputs.should_publish == 'true'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.get-version.outputs.should_publish == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -327,6 +328,7 @@ jobs:
           if-no-files-found: error
 
   publish-npm:
+    if: github.repository == 'trycua/cua'
     needs: [get-version, build-npm]
     runs-on: ubuntu-latest
     permissions:

@@ -32,7 +32,8 @@ concurrency:
 jobs:
   file:
     name: file flaky-test issues
-    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled'
+    if: >-
+      github.repository == 'trycua/cua' && (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -61,7 +62,8 @@ jobs:
 
   weekly:
     name: weekly flaky-test issue
-    if: github.event_name != 'workflow_run'
+    if: >-
+      github.repository == 'trycua/cua' && (github.event_name != 'workflow_run')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

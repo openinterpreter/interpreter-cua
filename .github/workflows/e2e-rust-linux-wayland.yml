@@ -52,6 +52,7 @@ concurrency:
 
 jobs:
   source:
+    if: github.repository == 'trycua/cua'
     name: "Resolve exact source"
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -79,6 +80,7 @@ jobs:
           esac
 
   wayland:
+    if: github.repository == 'trycua/cua'
     name: "Linux / ${{ inputs.environment }} / ${{ matrix.lane }}"
     needs: source
     runs-on: ubuntu-latest
@@ -134,7 +136,8 @@ jobs:
           retention-days: 14
 
   summary:
-    if: always()
+    if: >-
+      github.repository == 'trycua/cua' && (always())
     needs: [source, wayland]
     name: "Linux / Wayland summary"
     runs-on: ubuntu-latest

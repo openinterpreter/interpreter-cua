@@ -75,6 +75,7 @@ env:
 
 jobs:
   version:
+    if: github.repository == 'trycua/cua'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
@@ -123,7 +124,8 @@ jobs:
   # come from a tree whose VERSION / Cargo.toml match the tag.
   check-version:
     needs: version
-    if: needs.version.outputs.publish == 'true'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.version.outputs.publish == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
@@ -141,6 +143,7 @@ jobs:
           test "$CARGO_VERSION" = "$VERSION"
 
   linux:
+    if: github.repository == 'trycua/cua'
     needs: version
     name: linux ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
@@ -199,6 +202,7 @@ jobs:
           if-no-files-found: error
 
   macos:
+    if: github.repository == 'trycua/cua'
     needs: version
     name: macos universal
     # macOS 26: the ScreenCaptureKit dependency needs that SDK.
@@ -360,6 +364,7 @@ jobs:
           if-no-files-found: error
 
   windows:
+    if: github.repository == 'trycua/cua'
     needs: version
     name: windows x86_64
     runs-on: windows-latest
@@ -464,7 +469,8 @@ jobs:
 
   release:
     needs: [version, check-version, linux, macos, windows]
-    if: needs.version.outputs.publish == 'true'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.version.outputs.publish == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: write

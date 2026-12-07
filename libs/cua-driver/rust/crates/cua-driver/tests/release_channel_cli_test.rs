@@ -245,13 +245,20 @@ mod pacman {
             .to_string(),
         )
         .unwrap();
+        // Interpreter fork: upstream update checks are disabled in this
+        // distribution, so even a young cache claiming a newer release is
+        // ignored and check-update reports the private-fork state.
         let output = command(&executable, root.path(), &["check-update", "--json"]);
-        assert!(output.status.success());
+        assert!(!output.status.success());
         let state: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(state["update_available"], true);
-        assert_eq!(state["cache_hit"], true);
-        assert_eq!(state["latest_version"], "999.0.0");
-        assert!(state["error"].is_null());
+        assert_eq!(state["source"], "private_fork");
+        assert_eq!(state["update_available"], false);
+        assert_eq!(state["cache_hit"], false);
+        assert!(state["latest_version"].is_null());
+        assert!(state["error"]
+            .as_str()
+            .unwrap()
+            .contains("disabled in the Interpreter CUA private fork"));
         assert!(!root.path().join("fake-pacman-called").exists());
     }
 

@@ -12,6 +12,7 @@ permissions:
 
 jobs:
   title:
+    if: github.repository == 'trycua/cua'
     runs-on: ubuntu-latest
     steps:
       - name: Require a conventional title

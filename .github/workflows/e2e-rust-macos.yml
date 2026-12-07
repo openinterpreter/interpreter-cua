@@ -70,7 +70,8 @@ env:
 
 jobs:
   probe:
-    if: inputs.mode != 'lume'
+    if: >-
+      github.repository == 'trycua/cua' && (inputs.mode != 'lume')
     name: hosted environment probe
     runs-on: macos-26
     timeout-minutes: 20
@@ -140,7 +141,8 @@ jobs:
           retention-days: 14
 
   matrix:
-    if: inputs.mode != 'lume'
+    if: >-
+      github.repository == 'trycua/cua' && (inputs.mode != 'lume')
     needs: probe
     name: hosted ${{ matrix.lane }} lane
     runs-on: macos-26
@@ -243,7 +245,8 @@ jobs:
           retention-days: 14
 
   certify:
-    if: ${{ always() && inputs.mode != 'lume' }}
+    if: >-
+      github.repository == 'trycua/cua' && (always() && inputs.mode != 'lume')
     needs: [probe, matrix]
     name: hosted certification result
     runs-on: ubuntu-latest
@@ -292,7 +295,8 @@ jobs:
           retention-days: 14
 
   register-lume:
-    if: inputs.mode == 'lume'
+    if: >-
+      github.repository == 'trycua/cua' && (inputs.mode == 'lume')
     name: Register direct Lume certification
     runs-on: ubuntu-latest
     environment: authorized-live-jev-use-demo

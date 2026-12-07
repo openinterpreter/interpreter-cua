@@ -41,6 +41,7 @@ env:
 
 jobs:
   plan:
+    if: github.repository == 'trycua/cua'
     uses: ./.github/workflows/nightly-component-plan.yml
     with:
       component: cua-driver-rs
@@ -49,7 +50,8 @@ jobs:
 
   build:
     needs: plan
-    if: needs.plan.outputs.should_build == 'true'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.plan.outputs.should_build == 'true')
     uses: ./.github/workflows/cd-rust-cua-driver.yml
     with:
       version: ${{ needs.plan.outputs.version }}
@@ -60,7 +62,8 @@ jobs:
 
   publish:
     needs: [plan, build]
-    if: needs.plan.outputs.should_build == 'true' && needs.build.result == 'success'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.plan.outputs.should_build == 'true' && needs.build.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

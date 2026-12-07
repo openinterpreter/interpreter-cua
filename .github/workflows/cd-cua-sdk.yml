@@ -79,6 +79,7 @@ env:
 
 jobs:
   version:
+    if: github.repository == 'trycua/cua'
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.v.outputs.version }}
@@ -127,6 +128,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   native:
+    if: github.repository == 'trycua/cua'
     needs: version
     name: native ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
@@ -392,6 +394,7 @@ jobs:
           if-no-files-found: error
 
   wheels:
+    if: github.repository == 'trycua/cua'
     needs: [version, native]
     name: wheel ${{ matrix.platform }}-${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
@@ -496,6 +499,7 @@ jobs:
           if-no-files-found: error
 
   npm:
+    if: github.repository == 'trycua/cua'
     needs: [version, native]
     runs-on: ubuntu-latest
     steps:
@@ -555,6 +559,7 @@ jobs:
   # runner, with the 150 minute limit cancelling some runs). The `xcframework`
   # job below joins them in about two minutes.
   xcframework-slice:
+    if: github.repository == 'trycua/cua'
     name: xcframework-slice (${{ matrix.target }})
     needs: version
     runs-on: macos-26
@@ -592,6 +597,7 @@ jobs:
           if-no-files-found: error
 
   xcframework:
+    if: github.repository == 'trycua/cua'
     needs: [version, xcframework-slice]
     runs-on: macos-26
     timeout-minutes: 20
@@ -621,6 +627,7 @@ jobs:
   # The protobuf contract tarball (a release asset) and a crates.io dry run
   # of the Rust crates. Runs on every build, publishing or not.
   protos-and-crates:
+    if: github.repository == 'trycua/cua'
     needs: version
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -658,7 +665,8 @@ jobs:
     # Not xcframework: the Swift build is slow and must never hold back the
     # CLI or the installer feed. attach-xcframework adds it to the release.
     needs: [version, wheels, npm, native, protos-and-crates]
-    if: needs.version.outputs.publish == 'true'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.version.outputs.publish == 'true')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -888,7 +896,8 @@ jobs:
   # step says so and the release goes on without it.
   crates:
     needs: [version, publish]
-    if: needs.version.outputs.publish == 'true'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.version.outputs.publish == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -918,7 +927,8 @@ jobs:
   # release when its build finishes; checksums.txt is rewritten to include it.
   attach-xcframework:
     needs: [version, xcframework, publish]
-    if: needs.version.outputs.publish == 'true'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.version.outputs.publish == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

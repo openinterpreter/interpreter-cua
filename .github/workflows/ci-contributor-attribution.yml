@@ -15,7 +15,8 @@ permissions:
 jobs:
   contributor-attribution:
     name: contributor-attribution
-    if: github.event_name != 'merge_group'
+    if: >-
+      github.repository == 'trycua/cua' && (github.event_name != 'merge_group')
     runs-on: ubuntu-latest
     steps:
       # For pull_request, github.sha is the merge commit, which contains the pull request's

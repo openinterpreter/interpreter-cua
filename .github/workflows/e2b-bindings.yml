@@ -58,7 +58,8 @@ env:
 
 jobs:
   swift:
-    if: ${{ (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
+    if: >-
+      github.repository == 'trycua/cua' && ((github.event_name != 'pull_request' || !github.event.pull_request.draft))
     name: swift tests (macOS)
     runs-on: macos-26
     # Cold, the release cua-sdk build alone nears 45 minutes on macos-26.
@@ -99,7 +100,8 @@ jobs:
   report:
     name: open or update the issue
     needs: swift
-    if: ${{ failure() && github.event_name != 'pull_request' }}
+    if: >-
+      github.repository == 'trycua/cua' && (failure() && github.event_name != 'pull_request')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

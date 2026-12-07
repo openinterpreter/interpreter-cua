@@ -17,11 +17,7 @@ jobs:
   resolve:
     name: Require the labeled same-repository review heads
     if: >-
-      github.event_name == 'pull_request' &&
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.state == 'open' &&
-      github.event.action == 'labeled' &&
-      github.event.label.name == 'cua-perception-live-review'
+      github.repository == 'trycua/cua' && (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.state == 'open' && github.event.action == 'labeled' && github.event.label.name == 'cua-perception-live-review')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -61,6 +57,7 @@ jobs:
           echo "expires_unix=$(( $(date +%s) + 604800 ))" >> "$GITHUB_OUTPUT"
 
   candidate:
+    if: github.repository == 'trycua/cua'
     name: Build ephemeral signed review candidates
     needs: resolve
     permissions:

@@ -40,11 +40,11 @@ jobs:
           workspaces: "libs/cua-driver/rust -> target"
       - name: Run Rust tests
         if: runner.os == 'Linux'
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Run Rust tests with serialized desktop state
         if: runner.os != 'Linux'
         # Several macOS and Windows integration tests drive shared interactive
         # desktop state. Running them concurrently can create competing app
         # windows or cursor-overlay settings and make otherwise isolated
         # assertions interfere with each other.
-        run: cargo test --workspace --locked -- --test-threads=1
+        run: cargo test --workspace --locked --no-fail-fast -- --test-threads=1

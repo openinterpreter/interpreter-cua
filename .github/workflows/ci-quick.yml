@@ -57,8 +57,7 @@ jobs:
     name: scope
     # Only when called by another workflow: on its own, CI: Quick is always needed.
     if: >-
-      (github.event_name == 'pull_request' || github.event_name == 'merge_group')
-      && !contains(github.workflow_ref, '/.github/workflows/ci-quick.yml@')
+      github.repository == 'trycua/cua' && ((github.event_name == 'pull_request' || github.event_name == 'merge_group') && !contains(github.workflow_ref, '/.github/workflows/ci-quick.yml@'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -129,7 +128,8 @@ jobs:
 
   quick:
     name: quick
-    if: github.event_name == 'pull_request' || (github.event_name == 'merge_group' && vars.CI_QUEUE_RUNS == 'true')
+    if: >-
+      github.repository == 'trycua/cua' && (github.event_name == 'pull_request' || (github.event_name == 'merge_group' && vars.CI_QUEUE_RUNS == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

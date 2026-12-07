@@ -31,6 +31,7 @@ permissions:
 
 jobs:
   scope:
+    if: github.repository == 'trycua/cua'
     name: Resolve installer compatibility scope
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -131,7 +132,8 @@ jobs:
   install:
     name: "${{ matrix.os }} / v${{ matrix.version }}"
     needs: scope
-    if: needs.scope.outputs.should_run == 'true'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.scope.outputs.should_run == 'true')
     strategy:
       fail-fast: false
       matrix:
@@ -218,7 +220,8 @@ jobs:
   installer-compatibility:
     name: Installer compatibility summary
     needs: [scope, install]
-    if: always()
+    if: >-
+      github.repository == 'trycua/cua' && (always())
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

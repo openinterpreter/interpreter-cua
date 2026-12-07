@@ -56,7 +56,8 @@ env:
 jobs:
   run:
     name: macOS benchmarks (self-hosted)
-    if: github.repository_owner == 'trycua' && vars.CUA_E2E_LUME_RUNNER != ''
+    if: >-
+      github.repository == 'trycua/cua' && (github.repository_owner == 'trycua' && vars.CUA_E2E_LUME_RUNNER != '')
     runs-on: ["self-hosted", "macOS", "${{ vars.CUA_E2E_LUME_RUNNER }}"]
     timeout-minutes: 720
     outputs:
@@ -230,11 +231,7 @@ jobs:
     name: Publish to the website (BENCH_PUBLISH_SITE)
     needs: run
     if: >-
-      vars.BENCH_PUBLISH_SITE == 'true' &&
-      github.event_name != 'pull_request' &&
-      github.repository_owner == 'trycua' &&
-      needs.run.result == 'success' &&
-      needs.run.outputs.released == 'true'
+      github.repository == 'trycua/cua' && (vars.BENCH_PUBLISH_SITE == 'true' && github.event_name != 'pull_request' && github.repository_owner == 'trycua' && needs.run.result == 'success' && needs.run.outputs.released == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

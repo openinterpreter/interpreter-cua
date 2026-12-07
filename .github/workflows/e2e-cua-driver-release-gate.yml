@@ -77,12 +77,14 @@ concurrency:
 jobs:
   quick:
     name: quick
-    if: (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+    if: >-
+      github.repository == 'trycua/cua' && ((github.event_name == 'pull_request' || github.event_name == 'merge_group'))
     uses: ./.github/workflows/ci-quick.yml
 
   decide:
     needs: quick
-    if: ${{ !failure() && !cancelled() && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.quick.outputs.skip != 'true')
     name: "E2E gate / decide"
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -194,7 +196,8 @@ jobs:
   linux:
     name: "gate / Linux E2E"
     needs: [quick, decide]
-    if: ${{ !failure() && !cancelled() && needs.decide.outputs.run == 'true' && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.decide.outputs.run == 'true' && needs.quick.outputs.skip != 'true')
     permissions:
       actions: read
       contents: read
@@ -208,7 +211,8 @@ jobs:
   windows:
     name: "gate / Windows E2E"
     needs: [quick, decide]
-    if: ${{ !failure() && !cancelled() && needs.decide.outputs.run == 'true' && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.decide.outputs.run == 'true' && needs.quick.outputs.skip != 'true')
     permissions:
       actions: read
       contents: read
@@ -227,7 +231,8 @@ jobs:
     needs: [quick, decide]
     # Not in the merge queue either: queued hosted macOS runners and the lane (51 to 73 minutes)
     # outlast the queue's 60-minute timeout. The full run after merge runs it.
-    if: ${{ !failure() && !cancelled() && needs.decide.outputs.run == 'true' && github.event_name != 'pull_request' && needs.decide.outputs.lanes != 'queue' && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.decide.outputs.run == 'true' && github.event_name != 'pull_request' && needs.decide.outputs.lanes != 'queue' && needs.quick.outputs.skip != 'true')
     permissions:
       actions: read
       contents: read
@@ -241,7 +246,8 @@ jobs:
   macos-pr:
     name: "gate / macOS hosted E2E (dispatched)"
     needs: [quick, decide]
-    if: ${{ !failure() && !cancelled() && needs.decide.outputs.run == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.decide.outputs.run == 'true' && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.quick.outputs.skip != 'true')
     runs-on: ubuntu-latest
     # Hosted macOS runners queue for an hour or more under load, and the queue
     # time sits inside the dispatched run, so it counts against the wait below.
@@ -322,7 +328,8 @@ jobs:
     needs: [quick, decide]
     # Full runs only: the quick PR lane and the merge queue (40 to 53 minutes, too close to its
     # 60-minute timeout) leave the browser lanes to the run after merge.
-    if: ${{ !failure() && !cancelled() && needs.decide.outputs.run == 'true' && needs.decide.outputs.lanes != 'quick' && needs.decide.outputs.lanes != 'queue' && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (!failure() && !cancelled() && needs.decide.outputs.run == 'true' && needs.decide.outputs.lanes != 'quick' && needs.decide.outputs.lanes != 'queue' && needs.quick.outputs.skip != 'true')
     permissions:
       actions: read
       contents: read
@@ -335,7 +342,8 @@ jobs:
   # quick runs only on pull_request and merge_group, so every other event reports it skipped.
   result:
     name: "E2E gate / result"
-    if: ${{ always() && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (always() && needs.quick.outputs.skip != 'true')
     needs: [quick, decide, linux, windows, macos, macos-pr, browsers]
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -370,7 +378,8 @@ jobs:
     name: "E2E gate / nightly report"
     # A post-merge push without gated paths runs no lanes (decide.run == false): every lane
     # is then `skipped`, which is not a failure, so there is nothing to report.
-    if: ${{ always() && needs.decide.outputs.run == 'true' && (needs.decide.outputs.mode == 'nightly' || needs.decide.outputs.mode == 'post-merge') && needs.quick.outputs.skip != 'true' }}
+    if: >-
+      github.repository == 'trycua/cua' && (always() && needs.decide.outputs.run == 'true' && (needs.decide.outputs.mode == 'nightly' || needs.decide.outputs.mode == 'post-merge') && needs.quick.outputs.skip != 'true')
     needs: [quick, decide, linux, windows, macos, macos-pr, browsers]
     runs-on: ubuntu-latest
     timeout-minutes: 10

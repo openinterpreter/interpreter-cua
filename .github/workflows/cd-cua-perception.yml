@@ -152,6 +152,7 @@ jobs:
           echo "Cua Perception $VERSION at $SOURCE_SHA (catalog $CATALOG_VERSION, expires $EXPIRES_UNIX, publish=$PUBLISH)"
 
   reviewed-model:
+    if: github.repository == 'trycua/cua'
     name: Fetch the reviewed detector conversion
     needs: resolve
     runs-on: ubuntu-latest
@@ -197,6 +198,7 @@ jobs:
           retention-days: 1
 
   input:
+    if: github.repository == 'trycua/cua'
     name: release input (${{ matrix.target }})
     needs: [resolve, reviewed-model]
     strategy:
@@ -369,7 +371,8 @@ jobs:
   candidate:
     name: candidate ${{ matrix.target_triple }}
     needs: [resolve, input]
-    if: needs.resolve.outputs.publish == 'true'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.resolve.outputs.publish == 'true')
     strategy:
       fail-fast: false
       matrix:
@@ -399,7 +402,8 @@ jobs:
   verify:
     name: verify signed release (${{ matrix.target }})
     needs: [resolve, candidate]
-    if: needs.resolve.outputs.publish == 'true'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.resolve.outputs.publish == 'true')
     strategy:
       fail-fast: false
       matrix:
@@ -545,9 +549,7 @@ jobs:
     name: Publish the verified release
     needs: [resolve, input, candidate, verify]
     if: >-
-      github.event_name == 'push' &&
-      startsWith(github.ref, 'refs/tags/cua-perception-v') &&
-      needs.resolve.outputs.publish == 'true'
+      github.repository == 'trycua/cua' && (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/cua-perception-v') && needs.resolve.outputs.publish == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

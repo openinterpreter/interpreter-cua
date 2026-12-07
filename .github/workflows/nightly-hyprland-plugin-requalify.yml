@@ -117,7 +117,8 @@ jobs:
 
   requalify:
     needs: detect
-    if: needs.detect.outputs.count != '0'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.detect.outputs.count != '0')
     name: ${{ matrix.channel }} hyprland ${{ matrix.hyprland }}, plugin ${{ matrix.ref }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -209,7 +210,8 @@ jobs:
 
   report:
     needs: [detect, requalify]
-    if: always() && needs.detect.result == 'success'
+    if: >-
+      github.repository == 'trycua/cua' && (always() && needs.detect.result == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

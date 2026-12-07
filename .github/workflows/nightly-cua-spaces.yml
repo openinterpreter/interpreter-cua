@@ -98,7 +98,8 @@ env:
 jobs:
   plan:
     name: Plan
-    if: github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'trycua/cua' && (github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     # Includes up to 90 minutes waiting for main's Spaces CI to finish (not with ignore_ci).
     timeout-minutes: 100
@@ -187,7 +188,8 @@ jobs:
   build:
     name: Build
     needs: plan
-    if: needs.plan.outputs.skip != 'true'
+    if: >-
+      github.repository == 'trycua/cua' && (needs.plan.outputs.skip != 'true')
     # Everything a job of the called workflow asks for, also the jobs a
     # nightly skips (GitHub checks them all; test_reusable_workflow_permissions.py).
     permissions:
@@ -208,7 +210,8 @@ jobs:
     name: Publish to the nightly channel
     needs: [plan, build]
     # A platform that failed must not hold back the others.
-    if: always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true'
+    if: >-
+      github.repository == 'trycua/cua' && (always() && needs.plan.result == 'success' && needs.plan.outputs.skip != 'true')
     runs-on: macos-26
     timeout-minutes: 45
     # Holds the Sparkle EdDSA key; restricted to main.
@@ -458,7 +461,8 @@ jobs:
   cost:
     name: Cost summary
     needs: [plan, build, publish]
-    if: always() && needs.plan.outputs.skip != 'true' && needs.plan.result == 'success'
+    if: >-
+      github.repository == 'trycua/cua' && (always() && needs.plan.outputs.skip != 'true' && needs.plan.result == 'success')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

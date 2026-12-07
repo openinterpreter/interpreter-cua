@@ -18,6 +18,7 @@ permissions:
 
 jobs:
   ci-gate:
+    if: github.repository == 'trycua/cua'
     name: ci-gate
     runs-on: ubuntu-latest
     timeout-minutes: 180

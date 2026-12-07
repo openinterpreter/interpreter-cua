@@ -43,6 +43,7 @@ env:
 
 jobs:
   channel:
+    if: github.repository == 'trycua/cua'
     name: channel (QEMU/KVM, same host)
     runs-on: ubuntu-24.04
     timeout-minutes: 180

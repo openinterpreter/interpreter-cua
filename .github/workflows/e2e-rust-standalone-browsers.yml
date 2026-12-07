@@ -38,6 +38,7 @@ concurrency:
 
 jobs:
   source:
+    if: github.repository == 'trycua/cua'
     name: "Resolve exact source"
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -63,6 +64,7 @@ jobs:
   # Edge jobs download them. Built in each job, they cost about 15 minutes per
   # job and the two jobs raced on one cache key.
   build-windows:
+    if: github.repository == 'trycua/cua'
     name: "Windows / build"
     needs: source
     runs-on: windows-latest
@@ -87,6 +89,7 @@ jobs:
           retention-days: 1
 
   browser-windows:
+    if: github.repository == 'trycua/cua'
     name: "${{ matrix.label }} / ${{ matrix.products }}"
     needs: [source, build-windows]
     strategy:
@@ -181,6 +184,7 @@ jobs:
           retention-days: 14
 
   browser:
+    if: github.repository == 'trycua/cua'
     name: "${{ matrix.label }} / ${{ matrix.products }}"
     needs: source
     strategy:

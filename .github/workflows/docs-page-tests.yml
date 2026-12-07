@@ -37,6 +37,7 @@ concurrency:
 
 jobs:
   page-tests:
+    if: github.repository == 'trycua/cua'
     name: Docs page tests
     runs-on: ubuntu-24.04
     timeout-minutes: 15
