@@ -30,12 +30,10 @@ jobs:
         working-directory: libs/cua-driver/rust
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libx11-dev libxi-dev libxtst-dev libxext-dev libwayland-dev
+      # Upstream's shared Linux prep (a no-op on macOS and Windows): frees
+      # runner disk and installs the X11, Wayland, xkbcommon, PipeWire, D-Bus
+      # and udev development packages the driver workspace now links against.
+      - uses: ./.github/actions/linux-rust-prep
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2
         with:

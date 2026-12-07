@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Cua AI, Inc.
+
 //! Optional permission-policy enforcement for MCP tool calls.
 
 use std::path::{Path, PathBuf};
@@ -106,12 +109,36 @@ impl PolicyEngine {
             Self::Disabled => PolicyDecision::Error("policy support is not enabled".to_owned()),
         }
     }
+
+    /// Returns `true` when the tool should appear in `tools/list`.
+    ///
+    /// For YAML policies a tool is potentially listable when it is not
+    /// explicitly denied and has at least one allow path (unconditional or
+    /// rule-constrained).  For Rego, the policy is evaluated with empty
+    /// arguments as an approximation; Rego rules can implement their own
+    /// "no-args" sentinel if finer control is needed.
+    pub fn is_potentially_listable(&self, tool: &str) -> bool {
+        let tool = canonical_tool_name(tool);
+        #[cfg(not(any(feature = "yaml", feature = "rego")))]
+        let _ = tool;
+        match self {
+            #[cfg(feature = "yaml")]
+            Self::Yaml(policy) => policy.is_potentially_listable(tool),
+            #[cfg(feature = "rego")]
+            Self::Rego(policy) => {
+                let empty_args = Value::Object(serde_json::Map::new());
+                matches!(policy.evaluate(tool, &empty_args), PolicyDecision::Allow)
+            }
+            #[cfg(not(any(feature = "yaml", feature = "rego")))]
+            Self::Disabled => false,
+        }
+    }
 }
 
 fn canonical_tool_name(tool: &str) -> &str {
     match tool {
         "type_text_chars" => "type_text",
-        other => other,
+        other => crate::tool::renamed_tool(other).unwrap_or(other),
     }
 }
 
@@ -288,6 +315,35 @@ pub fn authorize_tool_call(tool: &str, args: &Value) -> Result<(), Authorization
     authorize_policy_layers(tool, args, layers)
 }
 
+/// Returns `true` when the tool should be advertised in `tools/list`.
+///
+/// Unlike [`authorize_tool_call`], this does not require a full argument set:
+/// it checks only whether the tool has any potential allow path (is not
+/// unconditionally denied).  Tools that are conditionally allowed via
+/// `allow.rules` are still listed so that callers can attempt a constrained
+/// invocation.  When no policy is configured, all tools are listable.
+///
+/// A policy layer that failed to load lists nothing, so `tools/list` never
+/// advertises tools that [`authorize_tool_call`] will refuse.
+/// [`validate_configured_policy`] normally stops startup before this point.
+pub fn is_tool_listable(tool: &str) -> bool {
+    tool_listable_in(tool, [configured_managed_policy(), configured_policy()])
+}
+
+fn tool_listable_in(tool: &str, layers: [Result<Option<&PolicyEngine>, String>; 2]) -> bool {
+    for layer in layers {
+        match layer {
+            Ok(Some(policy)) if !policy.is_potentially_listable(tool) => return false,
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(%error, "permission policy failed to load; listing no tools");
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Eagerly validate the immutable process policy before any action endpoint is
 /// exposed. This prevents a configured typo from producing a listening daemon
 /// that only discovers the error after clients begin issuing calls.
@@ -363,6 +419,20 @@ impl YamlPolicy {
             "tool '{tool}' argument constraints were not satisfied: {}",
             failures.join("; ")
         ))
+    }
+
+    /// Returns `true` when the tool is not explicitly denied and has at least
+    /// one potential allow path (an unconditional entry in `allow.tools` or an
+    /// entry in `allow.rules`).  This is the correct predicate for advertising
+    /// a tool in `tools/list`: the tool may be conditionally allowed, so we
+    /// must not hide it just because a call with empty arguments would be
+    /// denied by unsatisfied constraints.
+    fn is_potentially_listable(&self, tool: &str) -> bool {
+        if self.denied_tools.iter().any(|denied| denied == tool) {
+            return false;
+        }
+        self.allowed_tools.iter().any(|allowed| allowed == tool)
+            || self.rules.iter().any(|rule| rule.tool == tool)
     }
 }
 
@@ -478,11 +548,14 @@ struct RawYamlRule {
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawConstraint {
+    #[serde(default)]
+    optional: bool,
     min: Option<f64>,
     max: Option<f64>,
     max_length: Option<usize>,
     pattern: Option<String>,
     allowed: Option<Vec<Value>>,
+    items: Option<Box<RawConstraint>>,
 }
 
 #[cfg(feature = "yaml")]
@@ -518,10 +591,11 @@ impl YamlRule {
             .as_object()
             .ok_or_else(|| "arguments must be a JSON object".to_owned())?;
         for (argument, constraint) in &self.constraints {
-            let value = object
-                .get(argument)
-                .ok_or_else(|| format!("missing required argument '{argument}'"))?;
-            constraint.matches(argument, value)?;
+            match object.get(argument) {
+                Some(value) => constraint.matches(argument, value)?,
+                None if constraint.optional => {}
+                None => return Err(format!("missing required argument '{argument}'")),
+            }
         }
         Ok(())
     }
@@ -530,11 +604,14 @@ impl YamlRule {
 #[cfg(feature = "yaml")]
 #[derive(Debug, Clone)]
 struct Constraint {
+    /// An absent argument passes, so the tool applies its own default.
+    optional: bool,
     min: Option<f64>,
     max: Option<f64>,
     max_length: Option<usize>,
     pattern: Option<regex::Regex>,
     allowed: Option<Vec<Value>>,
+    items: Option<Box<Constraint>>,
 }
 
 #[cfg(feature = "yaml")]
@@ -545,6 +622,7 @@ impl Constraint {
             && raw.max_length.is_none()
             && raw.pattern.is_none()
             && raw.allowed.is_none()
+            && raw.items.is_none()
         {
             bail!("constraint must define at least one check");
         }
@@ -558,12 +636,24 @@ impl Constraint {
             .map(|pattern| regex::Regex::new(&pattern))
             .transpose()
             .context("invalid regex pattern")?;
+        let items = raw
+            .items
+            .map(|items| {
+                if items.optional {
+                    bail!("array items cannot be optional");
+                }
+                Self::compile(*items).map(Box::new)
+            })
+            .transpose()
+            .context("invalid items constraint")?;
         Ok(Self {
+            optional: raw.optional,
             min: raw.min,
             max: raw.max,
             max_length: raw.max_length,
             pattern,
             allowed: raw.allowed,
+            items,
         })
     }
 
@@ -607,6 +697,14 @@ impl Constraint {
                 return Err(format!(
                     "argument '{argument}' is not in the allowed values"
                 ));
+            }
+        }
+        if let Some(items) = &self.items {
+            let elements = value
+                .as_array()
+                .ok_or_else(|| format!("argument '{argument}' must be an array"))?;
+            for (index, element) in elements.iter().enumerate() {
+                items.matches(&format!("{argument}[{index}]"), element)?;
             }
         }
         Ok(())
@@ -715,13 +813,13 @@ mod tests {
         let policy = yaml_policy(
             r#"
 allow:
-  tools: [screenshot, wait]
+  tools: [get_window_state, wait]
 deny:
   tools: [shell_execute]
 "#,
         );
         assert_eq!(
-            policy.evaluate("screenshot", &serde_json::json!({})),
+            policy.evaluate("get_window_state", &serde_json::json!({})),
             PolicyDecision::Allow
         );
         assert!(matches!(
@@ -733,7 +831,7 @@ deny:
     #[cfg(feature = "yaml")]
     #[test]
     fn yaml_is_deny_by_default() {
-        let policy = yaml_policy("allow:\n  tools: [screenshot]\n");
+        let policy = yaml_policy("allow:\n  tools: [get_window_state]\n");
         assert!(matches!(
             policy.evaluate("click", &serde_json::json!({"x": 10, "y": 10})),
             PolicyDecision::Deny(_)
@@ -834,10 +932,113 @@ allow:
 
     #[cfg(feature = "yaml")]
     #[test]
-    fn explicit_deny_overrides_allow() {
-        let policy = yaml_policy("allow:\n  tools: [screenshot]\ndeny:\n  tools: [screenshot]\n");
+    fn yaml_optional_constraint_lets_an_absent_argument_take_its_default() {
+        let policy = yaml_policy(
+            r#"
+allow:
+  rules:
+    - tool: click
+      constraints:
+        delivery_mode: { optional: true, allowed: [background] }
+"#,
+        );
+        // run_script's app.click sends no delivery_mode.
+        assert_eq!(
+            policy.evaluate(
+                "click",
+                &serde_json::json!({"pid": 1, "element_token": "s:1"})
+            ),
+            PolicyDecision::Allow
+        );
+        assert_eq!(
+            policy.evaluate("click", &serde_json::json!({"delivery_mode": "background"})),
+            PolicyDecision::Allow
+        );
         assert!(matches!(
-            policy.evaluate("screenshot", &serde_json::json!({})),
+            policy.evaluate("click", &serde_json::json!({"delivery_mode": "foreground"})),
+            PolicyDecision::Deny(reason) if reason.contains("'delivery_mode' is not in the allowed values")
+        ));
+    }
+
+    #[cfg(feature = "yaml")]
+    #[test]
+    fn yaml_constrains_launch_app_path_and_argument_items() {
+        let policy = yaml_policy(
+            r#"
+allow:
+  rules:
+    - tool: launch_app
+      constraints:
+        path: { pattern: '^C:\\Windows\\System32\\notepad\.exe$' }
+        launch_path: { optional: true, allowed: [] }
+        additional_arguments:
+          optional: true
+          items: { pattern: '^[A-Za-z0-9_.-]+\.txt$' }
+"#,
+        );
+        let notepad = r"C:\Windows\System32\notepad.exe";
+        assert_eq!(
+            policy.evaluate("launch_app", &serde_json::json!({"path": notepad})),
+            PolicyDecision::Allow
+        );
+        assert_eq!(
+            policy.evaluate(
+                "launch_app",
+                &serde_json::json!({"path": notepad, "additional_arguments": ["notes.txt"]})
+            ),
+            PolicyDecision::Allow
+        );
+        assert!(matches!(
+            policy.evaluate(
+                "launch_app",
+                &serde_json::json!({"path": notepad, "additional_arguments": ["notes.txt", "/p"]})
+            ),
+            PolicyDecision::Deny(reason) if reason.contains("'additional_arguments[1]' does not match")
+        ));
+        assert!(matches!(
+            policy.evaluate(
+                "launch_app",
+                &serde_json::json!({"path": notepad, "additional_arguments": "notes.txt"})
+            ),
+            PolicyDecision::Deny(reason) if reason.contains("'additional_arguments' must be an array")
+        ));
+        // launch_path takes precedence over path, so a matching path must not carry one.
+        assert!(matches!(
+            policy.evaluate(
+                "launch_app",
+                &serde_json::json!({"path": notepad, "launch_path": r"C:\Windows\System32\cmd.exe"})
+            ),
+            PolicyDecision::Deny(reason) if reason.contains("'launch_path' is not in the allowed values")
+        ));
+        assert!(matches!(
+            policy.evaluate("launch_app", &serde_json::json!({"name": "cmd"})),
+            PolicyDecision::Deny(reason) if reason.contains("missing required argument 'path'")
+        ));
+    }
+
+    #[cfg(feature = "yaml")]
+    #[test]
+    fn yaml_optional_alone_or_on_items_fails_at_load_time() {
+        let error = YamlPolicy::from_str(
+            "allow:\n  rules:\n    - tool: click\n      constraints:\n        delivery_mode: { optional: true }\n",
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("at least one check"));
+        let error = YamlPolicy::from_str(
+            "allow:\n  rules:\n    - tool: launch_app\n      constraints:\n        additional_arguments: { items: { optional: true, max_length: 5 } }\n",
+        )
+        .unwrap_err();
+        assert!(format!("{error:#}").contains("array items cannot be optional"));
+    }
+
+    #[cfg(feature = "yaml")]
+    #[test]
+    fn explicit_deny_overrides_allow() {
+        let policy = yaml_policy(
+            "allow:\n  tools: [get_window_state]\ndeny:\n  tools: [get_window_state]\n",
+        );
+        assert!(matches!(
+            policy.evaluate("get_window_state", &serde_json::json!({})),
             PolicyDecision::Deny(_)
         ));
     }
@@ -873,7 +1074,7 @@ default allow = false
 
 allow if {
     input.server == "cua-driver"
-    input.tool == "screenshot"
+    input.tool == "get_window_state"
 }
 
 allow if {
@@ -888,7 +1089,7 @@ allow if {
         .unwrap();
         let policy = PolicyEngine::load(&path).unwrap().unwrap();
         assert_eq!(
-            policy.evaluate("screenshot", &serde_json::json!({})),
+            policy.evaluate("get_window_state", &serde_json::json!({})),
             PolicyDecision::Allow
         );
         assert_eq!(
@@ -915,13 +1116,13 @@ allow if {
         )
         .unwrap();
         fs::write(
-            dir.path().join("screenshot.rego"),
-            "package cua.policy\nallow if input.tool == \"screenshot\"\n",
+            dir.path().join("window-state.rego"),
+            "package cua.policy\nallow if input.tool == \"get_window_state\"\n",
         )
         .unwrap();
         let policy = PolicyEngine::load(dir.path()).unwrap().unwrap();
         assert_eq!(
-            policy.evaluate("screenshot", &serde_json::json!({})),
+            policy.evaluate("get_window_state", &serde_json::json!({})),
             PolicyDecision::Allow
         );
     }
@@ -978,5 +1179,26 @@ allow if {
         assert!(error
             .to_string()
             .contains("configured permission policy path does not exist"));
+    }
+
+    #[test]
+    fn a_policy_layer_that_failed_to_load_lists_no_tools() {
+        assert!(tool_listable_in("list_apps", [Ok(None), Ok(None)]));
+        assert!(!tool_listable_in(
+            "list_apps",
+            [Err("managed policy missing".into()), Ok(None)]
+        ));
+        assert!(!tool_listable_in(
+            "list_apps",
+            [Ok(None), Err("user policy missing".into())]
+        ));
+    }
+
+    #[cfg(feature = "yaml")]
+    #[test]
+    fn a_loaded_layer_still_filters_listing_when_the_other_is_unset() {
+        let policy = yaml_policy("allow:\n  tools: [list_apps]\n");
+        assert!(tool_listable_in("list_apps", [Ok(None), Ok(Some(&policy))]));
+        assert!(!tool_listable_in("kill_app", [Ok(Some(&policy)), Ok(None)]));
     }
 }
