@@ -8,6 +8,15 @@
 pub const REMOTE_TELEMETRY_ENABLED: bool = false;
 pub const UPSTREAM_UPDATE_CHECKS_ENABLED: bool = false;
 
+// Licence boundary: the driver must not embed cua-teleport's target list,
+// which lives in an FSL-1.1-MIT directory. cua-telemetry compiles it in only
+// with its `teleport-targets` feature; this fails the build if anything in the
+// driver's graph turns that feature on.
+const _: () = assert!(
+    !cua_telemetry::schema::TELEPORT_TARGETS_EMBEDDED,
+    "cua-telemetry's teleport-targets feature must stay off in the cua-driver build"
+);
+
 pub const REMOTE_TELEMETRY_DISABLED_REASON: &str =
     "remote telemetry is disabled in the Interpreter CUA private fork";
 pub const UPSTREAM_UPDATE_CHECKS_DISABLED_REASON: &str =

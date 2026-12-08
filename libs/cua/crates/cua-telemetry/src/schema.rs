@@ -2318,8 +2318,11 @@ pub fn spec(name: &str) -> Option<&'static EventSpec> {
 // ---------------------------------------------------------------------------
 
 const IMAGE_CATALOG_JSON: &str = include_str!(concat!(env!("OUT_DIR"), "/sandbox-images.json"));
+#[cfg(feature = "teleport-targets")]
 const TELEPORT_TARGETS_JSON: &str =
     include_str!(concat!(env!("OUT_DIR"), "/teleport-targets.json"));
+/// Whether the teleport target list is compiled in (`teleport-targets`).
+pub const TELEPORT_TARGETS_EMBEDDED: bool = cfg!(feature = "teleport-targets");
 /// Teleport provider ids (`cua_teleport` providers); a cua-teleport test
 /// checks the list against the registry.
 pub const TELEPORT_PROVIDERS: &[&str] = &[
@@ -2356,14 +2359,19 @@ fn short_image(r: &str) -> String {
 pub fn teleport_app_ids() -> &'static BTreeSet<String> {
     static IDS: OnceLock<BTreeSet<String>> = OnceLock::new();
     IDS.get_or_init(|| {
-        let v: Value =
-            serde_json::from_str(TELEPORT_TARGETS_JSON).expect("teleport targets are JSON");
-        let mut ids: BTreeSet<String> = v["targets"]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .map(|(k, _)| k.clone())
-            .collect();
+        #[cfg(feature = "teleport-targets")]
+        let mut ids: BTreeSet<String> = {
+            let v: Value =
+                serde_json::from_str(TELEPORT_TARGETS_JSON).expect("teleport targets are JSON");
+            v["targets"]
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(k, _)| k.clone())
+                .collect()
+        };
+        #[cfg(not(feature = "teleport-targets"))]
+        let mut ids: BTreeSet<String> = BTreeSet::new();
         ids.extend(TELEPORT_PROVIDERS.iter().map(|s| s.to_string()));
         ids
     })

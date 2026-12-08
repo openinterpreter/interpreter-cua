@@ -11,10 +11,15 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["http"]
+default = ["http", "teleport-targets"]
 # The PostHog sender. Without it events are built, validated and logged
 # locally (`show-last`) but never leave the machine.
 http = ["dep:ureq"]
+# Embed the teleport target list (cua-teleport's src/ux/targets.json) for the
+# `teleport_app` vocabulary. Without it only the provider ids are known. The
+# Interpreter fork's cua-driver builds without it (it never sends teleport
+# events) so the driver build reads no file from cua-teleport.
+teleport-targets = []
 
 [dependencies]
 serde.workspace = true
