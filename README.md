@@ -28,8 +28,9 @@
 > `libs/cua-driver/rust`. That build compiles the MIT-licensed driver crates and
 > three MIT-licensed crates from `libs/cua/crates` (`cua-home`,
 > `cua-telemetry`, `cua-agent-setup`) together with third-party crates; it
-> does not compile or link any FSL- or AGPL-licensed crate or package, and it
-> does not build or include any perception model.
+> does not compile or link any FSL- or AGPL-licensed crate or package, reads
+> no file from an FSL- or AGPL-licensed directory, and does not build or
+> include any perception model. A check in this fork's CI enforces this.
 >
 > This fork is not affiliated with, sponsored or endorsed by Cua AI, Inc.
 > "Cua" is a trademark of Cua AI, Inc. (see
