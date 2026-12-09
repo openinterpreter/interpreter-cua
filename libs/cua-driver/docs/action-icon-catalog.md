@@ -51,7 +51,7 @@ need unrelated illustrations. A maintainable asset system uses:
 
 | Token             | Meaning                                               | How it is selected                        |
 | ----------------- | ----------------------------------------------------- | ----------------------------------------- |
-| `ax`              | Accessibility-addressed element action                | `element_token` or `element_index`        |
+| `ax`              | Accessibility-addressed element action                | `element_token`                           |
 | `px`              | Window-local pixel action                             | Window target plus `x`/`y` coordinates    |
 | `focused`         | Acts on the target's currently focused control        | No element or point supplied              |
 | `desktop`         | Screen-absolute action                                | `scope:"desktop"` without a window target |
@@ -64,10 +64,21 @@ need unrelated illustrations. A maintainable asset system uses:
 | Token                   | Meaning                                                             |
 | ----------------------- | ------------------------------------------------------------------- |
 | `background`            | Targeted delivery without raising or fronting the target            |
-| `foreground`            | Briefly front target, act, then restore the previous foreground app |
+| `foreground`            | Briefly front target, act, then restore the previous foreground app[^restore] |
 | `persistent_foreground` | `bring_to_front`; target stays foreground                           |
 | `fixed_background`      | Browser or Linux low-level operation whose contract never fronts    |
 | `none`                  | Read-only or lifecycle operation with no input-delivery posture     |
+
+[^restore]: On Linux X11 (and XWayland) every foreground action gives the
+    focus back, except that input which opened a menu leaves the target
+    focused, with `focus_outcome: "menu_open"` and a sentence in the result,
+    since giving the focus back would close the menu. On Wayland,
+    `right_click`, `set_value` and the gestures (`double_click`, `scroll`,
+    `drag`; niri restores these) leave the target focused, and the Hyprland
+    foreground extension never restores
+    ([action support](action-support.md)). The Wayland restore does not
+    detect a menu: a `press_key` or `hotkey` that opens one gives the focus
+    back, and the menu closes.
 
 The desktop input family exposing `delivery_mode` is:
 
@@ -134,17 +145,12 @@ theme animations.
 
 ## Page compound actions
 
-The public `page` tool contains seven operations:
+The public `page` tool is read-only and contains two operations:
 
 | Resolved action key                   | Effect                                    | Platform note                                              |
 | ------------------------------------- | ----------------------------------------- | ---------------------------------------------------------- |
 | `page.get_text`                       | Read visible page text                    | Cross-platform                                             |
 | `page.query_dom`                      | Query elements with a CSS selector        | Cross-platform                                             |
-| `page.execute_javascript`             | Execute JavaScript                        | Cross-platform where a supported page backend is available |
-| `page.click_element`                  | Click a CSS-selected element              | Cross-platform                                             |
-| `page.insert_text`                    | Insert text at current DOM focus          | macOS implementation currently documented                  |
-| `page.type_keystrokes`                | Dispatch durable per-character key events | macOS implementation currently documented                  |
-| `page.enable_javascript_apple_events` | Enable Safari JavaScript automation       | macOS only                                                 |
 
 ## Typed browser actions
 
@@ -170,9 +176,9 @@ distinct resolved action IDs.
 
 | Public tool                | Resolved action keys                                  |
 | -------------------------- | ----------------------------------------------------- |
-| `start_session`            | `session.start.{auto\|window\|desktop}`               |
-| `escalate_session`         | `session.escalate.desktop`                            |
-| `get_session_state`        | `session.inspect`                                     |
+| `start_session`            | `session.start.{implicit\|named}`                     |
+| `get_session`              | `session.inspect.one`                                 |
+| `list_sessions`            | `session.inspect.list`                                |
 | `end_session`              | `session.end`                                         |
 | `start_recording`          | `recording.start.trajectory`, `recording.start.video` |
 | `stop_recording`           | `recording.stop`                                      |
@@ -181,6 +187,7 @@ distinct resolved action IDs.
 | `set_agent_cursor_enabled` | `agent_cursor.show`, `agent_cursor.hide`              |
 | `set_agent_cursor_motion`  | `agent_cursor.configure_motion`                       |
 | `set_agent_cursor_theme`   | `agent_cursor.set_theme`                              |
+| `set_agent_cursor_badge`   | `agent_cursor.set_badge`                              |
 | `get_agent_cursor_state`   | `agent_cursor.inspect`                                |
 | `check_permissions`        | `permissions.inspect`, `permissions.request`          |
 | `health_report`            | `system.health.inspect`                               |
@@ -215,7 +222,7 @@ public tool names.
 |  16 | `get_screen_size`          | Inspection                  | All                                   | Screen dimensions                                                     |
 |  17 | `get_desktop_state`        | Inspection                  | All                                   | Desktop capture                                                       |
 |  18 | `get_cursor_position`      | Inspection                  | All                                   | Cursor location                                                       |
-|  19 | `move_cursor`              | Pointer/overlay input       | All                                   | Agent-cursor move in window scope; real-pointer move in desktop scope |
+|  19 | `move_cursor`              | Pointer/overlay input       | All                                   | Agent-cursor or real-pointer move selected by the per-call target     |
 |  20 | `set_agent_cursor_enabled` | Agent cursor                | All                                   | Show/hide cursor                                                      |
 |  21 | `set_agent_cursor_motion`  | Agent cursor                | All                                   | Motion configuration                                                  |
 |  22 | `set_agent_cursor_theme`   | Agent cursor                | All                                   | Select an installed visual theme                                      |
@@ -226,7 +233,7 @@ public tool names.
 |  27 | `set_config`               | Configuration               | All                                   | Config update                                                         |
 |  28 | `get_accessibility_tree`   | Inspection                  | All                                   | Desktop accessibility inspect                                         |
 |  29 | `zoom`                     | Inspection                  | All                                   | Zoom/crop                                                             |
-|  30 | `page`                     | Page/DOM                    | All, with operation-specific limits   | Use the seven page operation icons                                    |
+|  30 | `page`                     | Page/DOM                    | All, with operation-specific limits   | Use the two page operation icons                                    |
 |  31 | `get_browser_state`        | Typed browser               | All                                   | Bind or snapshot                                                      |
 |  32 | `browser_prepare`          | Typed browser               | All                                   | Browser preparation/profile                                           |
 |  33 | `browser_navigate`         | Typed browser               | All                                   | Navigate                                                              |
@@ -241,16 +248,16 @@ public tool names.
 |  42 | `get_recording_state`      | Recording                   | All                                   | Recording inspect                                                     |
 |  43 | `replay_trajectory`        | Recording                   | All                                   | Replay                                                                |
 |  44 | `install_ffmpeg`           | Maintenance                 | Windows/Linux; no-op when unnecessary | Plan/install dependency                                               |
-|  45 | `start_session`            | Session lifecycle           | All                                   | Start session plus capture scope                                      |
-|  46 | `escalate_session`         | Session lifecycle           | All                                   | Escalate to desktop                                                   |
-|  47 | `get_session_state`        | Session lifecycle           | All                                   | Session inspect                                                       |
+|  45 | `start_session`            | Session lifecycle           | All                                   | Optional implicit or named lifecycle start                            |
+|  46 | `get_session`              | Session lifecycle           | All                                   | Inspect one visible lifecycle session                                 |
+|  47 | `list_sessions`            | Session lifecycle           | All                                   | List transport-visible lifecycle sessions                             |
 |  48 | `end_session`              | Session lifecycle           | All                                   | End session                                                           |
-|  49 | `check_for_update`         | Maintenance                 | All                                   | Update check                                                          |
-|  50 | `debug_window_info`        | Diagnostic                  | Windows only                          | Window diagnostic                                                     |
-|  51 | `mouse_button_down`        | Low-level pointer           | Linux only                            | Hold button                                                           |
-|  52 | `mouse_drag`               | Low-level pointer           | Linux only                            | Move held pointer                                                     |
-|  53 | `mouse_button_up`          | Low-level pointer           | Linux only                            | Release button                                                        |
-|  54 | `parallel_mouse_drag`      | Multi-pointer               | Linux only                            | Concurrent drags                                                      |
+|  51 | `check_for_update`         | Maintenance                 | All                                   | Update check                                                          |
+|  52 | `debug_window_info`        | Diagnostic                  | Windows only                          | Window diagnostic                                                     |
+|  53 | `mouse_button_down`        | Low-level pointer           | Linux only                            | Hold button                                                           |
+|  54 | `mouse_drag`               | Low-level pointer           | Linux only                            | Move held pointer                                                     |
+|  55 | `mouse_button_up`          | Low-level pointer           | Linux only                            | Release button                                                        |
+|  56 | `parallel_mouse_drag`      | Multi-pointer               | Linux only                            | Concurrent drags                                                      |
 
 ## Linux low-level pointer action keys
 

@@ -30,23 +30,21 @@ jobs:
         working-directory: libs/cua-driver/rust
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
-      - name: Install Linux build dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libx11-dev libxi-dev libxtst-dev libxext-dev libwayland-dev
+      # Upstream's shared Linux prep (a no-op on macOS and Windows): frees
+      # runner disk and installs the X11, Wayland, xkbcommon, PipeWire, D-Bus
+      # and udev development packages the driver workspace now links against.
+      - uses: ./.github/actions/linux-rust-prep
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@9d47c6ad4b02e050fd481d890b2ea34778fd09d6 # v2
         with:
           workspaces: "libs/cua-driver/rust -> target"
       - name: Run Rust tests
         if: runner.os == 'Linux'
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --locked --no-fail-fast
       - name: Run Rust tests with serialized desktop state
         if: runner.os != 'Linux'
         # Several macOS and Windows integration tests drive shared interactive
         # desktop state. Running them concurrently can create competing app
         # windows or cursor-overlay settings and make otherwise isolated
         # assertions interfere with each other.
-        run: cargo test --workspace --locked -- --test-threads=1
+        run: cargo test --workspace --locked --no-fail-fast -- --test-threads=1

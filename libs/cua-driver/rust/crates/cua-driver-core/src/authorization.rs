@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: MIT
+// Copyright (c) 2026 Cua AI, Inc.
+
 //! Immutable daemon permission-mode configuration.
 //!
 //! Capability policy answers whether an operation is inside the configured
@@ -14,8 +17,6 @@ use serde_json::Value;
 pub const PERMISSION_MODE_ENV: &str = "CUA_DRIVER_PERMISSION_MODE";
 pub const DANGEROUS_BYPASS_ENV: &str = "CUA_DRIVER_DANGEROUSLY_BYPASS_APPROVALS";
 pub const DISABLE_UNRESTRICTED_ENV: &str = "CUA_DRIVER_DISABLE_UNRESTRICTED";
-pub const LEGACY_EXISTING_PROFILE_APPROVAL_ENV: &str =
-    "CUA_DRIVER_ALLOW_LEGACY_EXISTING_PROFILE_APPROVAL";
 pub const RISK_METADATA_VERSION: &str = "1";
 
 static LAUNCH_GRANTS: OnceLock<BTreeSet<String>> = OnceLock::new();
@@ -116,8 +117,10 @@ pub struct EnforcementAdapterDescriptor {
     /// Mode-specific truth. `state` remains the standard-mode value for
     /// backward-compatible inventory consumers.
     pub enforcement_by_mode: AdapterEnforcement,
-    /// Runtime behavior selected after hard invariants and policy admission.
-    pub behavior_by_mode: AdapterModeBehavior,
+    /// Factored profile behavior selected after hard invariants, configured
+    /// policy, and optional capability-manifest scope admission.
+    #[serde(rename = "profile_behavior_class")]
+    pub profile_behavior: AdapterProfileBehavior,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -151,39 +154,58 @@ pub enum ModeBehavior {
     Allow,
     Deny,
     RequireGrant,
-    Manifest,
+    /// Bounded-profile compatibility spelling on the public inventory. The
+    /// factored profile class explains that the manifest is a separate scope
+    /// ceiling rather than the approval behavior itself.
+    #[serde(rename = "manifest")]
+    AllowWithoutGrant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct AdapterModeBehavior {
-    pub standard: ModeBehavior,
-    pub bounded: ModeBehavior,
-    pub unrestricted: ModeBehavior,
+#[serde(rename_all = "snake_case")]
+pub enum AdapterProfileBehavior {
+    Routine,
+    GrantInStandard,
+    BoundedOrUnrestricted,
+    UnrestrictedOnly,
+    Denied,
 }
 
-impl AdapterModeBehavior {
-    pub const fn new(
-        standard: ModeBehavior,
-        bounded: ModeBehavior,
-        unrestricted: ModeBehavior,
-    ) -> Self {
-        Self {
-            standard,
-            bounded,
-            unrestricted,
-        }
-    }
-
+impl AdapterProfileBehavior {
     pub const fn for_mode(self, mode: PermissionMode) -> ModeBehavior {
-        match mode {
-            PermissionMode::Standard => self.standard,
-            PermissionMode::Bounded => self.bounded,
-            PermissionMode::Unrestricted => self.unrestricted,
+        match (self, mode) {
+            (Self::Routine, PermissionMode::Standard | PermissionMode::Unrestricted) => {
+                ModeBehavior::Allow
+            }
+            (Self::Routine, PermissionMode::Bounded) => ModeBehavior::AllowWithoutGrant,
+            (Self::GrantInStandard, PermissionMode::Standard) => ModeBehavior::RequireGrant,
+            (Self::GrantInStandard, PermissionMode::Bounded) => ModeBehavior::AllowWithoutGrant,
+            (Self::GrantInStandard, PermissionMode::Unrestricted) => ModeBehavior::Allow,
+            (Self::BoundedOrUnrestricted, PermissionMode::Standard) => ModeBehavior::Deny,
+            (Self::BoundedOrUnrestricted, PermissionMode::Bounded) => {
+                ModeBehavior::AllowWithoutGrant
+            }
+            (Self::BoundedOrUnrestricted, PermissionMode::Unrestricted) => ModeBehavior::Allow,
+            (Self::UnrestrictedOnly, PermissionMode::Unrestricted) => ModeBehavior::Allow,
+            (Self::UnrestrictedOnly, PermissionMode::Standard | PermissionMode::Bounded)
+            | (Self::Denied, _) => ModeBehavior::Deny,
         }
     }
 }
 
 const EXISTING_PROFILE_OPERATIONS: &[&str] = &["browser_prepare[strategy.kind=existing_profile]"];
+const ISOLATED_BROWSER_OPERATIONS: &[&str] = &["browser_prepare[profile.mode=isolated]"];
+const ISOLATED_BROWSER_SCOPE_KEYS: &[&str] = &[
+    "daemon_generation",
+    "public_session",
+    "transport_session",
+    "pid",
+    "profile_mode",
+    "profile_name",
+    "permission_mode",
+    "managed_policy_sha256",
+    "user_policy_sha256",
+];
 const EXISTING_PROFILE_SCOPE_KEYS: &[&str] = &[
     "daemon_generation",
     "public_session",
@@ -212,6 +234,7 @@ const PRIVATE_OBSERVATION_OPERATIONS: &[&str] = &[
     "get_desktop_state",
     "get_accessibility_tree",
     "get_window_state",
+    "parse_visual_regions",
     "verify_state",
     "list_apps",
     "list_windows",
@@ -219,7 +242,6 @@ const PRIVATE_OBSERVATION_OPERATIONS: &[&str] = &[
     "get_browser_state",
     "browser_dialog[action=inspect]",
     "page[action=get_text|query_dom]",
-    "escalate_session",
     "zoom",
     "start_recording",
 ];
@@ -231,6 +253,16 @@ const PRIVATE_OBSERVATION_SCOPE_KEYS: &[&str] = &[
     "window_id",
     "display_generation",
     "capture_scope",
+    "permission_mode",
+    "managed_policy_sha256",
+    "user_policy_sha256",
+];
+
+const COMPUTER_HISTORY_OPERATIONS: &[&str] = &["history_status", "history_query"];
+const COMPUTER_HISTORY_SCOPE_KEYS: &[&str] = &[
+    "daemon_generation",
+    "public_session",
+    "operation",
     "permission_mode",
     "managed_policy_sha256",
     "user_policy_sha256",
@@ -269,7 +301,7 @@ const DESKTOP_INPUT_SCOPE_KEYS: &[&str] = &[
     "user_policy_sha256",
 ];
 
-const FILE_TRANSFER_OPERATIONS: &[&str] = &[
+pub(crate) const FILE_TRANSFER_OPERATIONS: &[&str] = &[
     "browser_set_input_files",
     "browser_download",
     "get_desktop_state[with_file_output]",
@@ -278,6 +310,7 @@ const FILE_TRANSFER_OPERATIONS: &[&str] = &[
     "stop_recording",
     "replay_trajectory",
     "install_ffmpeg",
+    "install_extension",
 ];
 const FILE_TRANSFER_SCOPE_KEYS: &[&str] = &[
     "daemon_generation",
@@ -319,8 +352,10 @@ const LEGACY_PAGE_MUTATING_ACTIONS: &[&str] = &[
 
 const BROWSER_BOUND_INPUT_OPERATIONS: &[&str] = &[
     "browser_navigate",
+    "browser_motion_policy",
     "browser_click",
     "browser_type",
+    "browser_select",
     "browser_pointer",
 ];
 const BROWSER_BOUND_INPUT_SCOPE_KEYS: &[&str] = &[
@@ -346,6 +381,25 @@ const PROCESS_CONTROL_SCOPE_KEYS: &[&str] = &[
 ];
 
 const OS_PERMISSION_PROMPT_OPERATIONS: &[&str] = &["check_permissions[prompt=true]"];
+/// Input tools whose events could answer an operating-system security or
+/// consent prompt. Pointer moves and window placement answer nothing.
+const OS_SECURITY_PROMPT_OPERATIONS: &[&str] = &[
+    "click",
+    "double_click",
+    "right_click",
+    "drag",
+    "scroll",
+    "mouse_button_down",
+    "mouse_button_up",
+    "mouse_drag",
+    "parallel_mouse_drag",
+    "type_text",
+    "type_text_chars",
+    "press_key",
+    "hotkey",
+    "set_value",
+    "invoke_menu",
+];
 const DRIVER_CONFIGURATION_OPERATIONS: &[&str] = &["set_config"];
 
 const SESSION_REVOCATION: &[&str] = &[
@@ -358,6 +412,23 @@ const SESSION_REVOCATION: &[&str] = &[
 
 pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
     EnforcementAdapterDescriptor {
+        id: "browser_prepare.isolated",
+        operations: ISOLATED_BROWSER_OPERATIONS,
+        state: RiskEnforcement::Active,
+        risk_class: RiskClass::R1,
+        resource_kind: "driver_owned_browser_profile",
+        scope_keys: ISOLATED_BROWSER_SCOPE_KEYS,
+        grant_type: None,
+        idle_ttl_seconds: None,
+        absolute_ttl_seconds: None,
+        authorization_requirement: "profile_behavior_and_optional_capability_manifest",
+        revocation_triggers: SESSION_REVOCATION,
+        refusal_code: Some("authorization_required"),
+        authorization_source: "built_in_standard; unattended_bounded_profile; trusted_unrestricted_mode; optional_capability_manifest_ceiling",
+        enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
+        profile_behavior: AdapterProfileBehavior::Routine,
+    },
+    EnforcementAdapterDescriptor {
         id: "browser_prepare.existing_profile",
         operations: EXISTING_PROFILE_OPERATIONS,
         state: RiskEnforcement::Active,
@@ -367,17 +438,13 @@ pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
         grant_type: Some("existing_profile_session_grant"),
         idle_ttl_seconds: Some(30 * 60),
         absolute_ttl_seconds: Some(8 * 60 * 60),
-        authorization_requirement: "launch_grant_or_host_in_standard; manifest_in_bounded",
+        authorization_requirement: "profile_approval_behavior_and_optional_capability_manifest",
         revocation_triggers: EXISTING_PROFILE_REVOCATION,
         refusal_code: Some("browser_consent_required"),
         authorization_source:
-            "launch_grant_or_authorization_host_in_standard; manifest_in_bounded; trusted_launch_acknowledgement_in_unrestricted",
+            "launch_grant_or_authorization_host_in_standard; unattended_in_bounded; trusted_launch_acknowledgement_in_unrestricted; optional_capability_manifest_ceiling",
         enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
-        behavior_by_mode: AdapterModeBehavior::new(
-            ModeBehavior::RequireGrant,
-            ModeBehavior::Manifest,
-            ModeBehavior::Allow,
-        ),
+        profile_behavior: AdapterProfileBehavior::GrantInStandard,
     },
     EnforcementAdapterDescriptor {
         id: "private_observation",
@@ -389,16 +456,29 @@ pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
         grant_type: Some("protected_resource_grant"),
         idle_ttl_seconds: Some(30 * 60),
         absolute_ttl_seconds: Some(8 * 60 * 60),
-        authorization_requirement: "manifest_only_in_bounded",
+        authorization_requirement: "profile_behavior_and_optional_capability_manifest",
         revocation_triggers: SESSION_REVOCATION,
         refusal_code: Some("authorization_required"),
-        authorization_source: "built_in_standard; manifest_in_bounded; trusted_unrestricted_mode",
+        authorization_source: "built_in_standard; unattended_bounded_profile; trusted_unrestricted_mode; optional_capability_manifest_ceiling",
         enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
-        behavior_by_mode: AdapterModeBehavior::new(
-            ModeBehavior::Allow,
-            ModeBehavior::Manifest,
-            ModeBehavior::Allow,
-        ),
+        profile_behavior: AdapterProfileBehavior::Routine,
+    },
+    EnforcementAdapterDescriptor {
+        id: "computer_history",
+        operations: COMPUTER_HISTORY_OPERATIONS,
+        state: RiskEnforcement::Active,
+        risk_class: RiskClass::R2,
+        resource_kind: "computer_history_metadata",
+        scope_keys: COMPUTER_HISTORY_SCOPE_KEYS,
+        grant_type: Some("protected_resource_grant"),
+        idle_ttl_seconds: Some(30 * 60),
+        absolute_ttl_seconds: Some(8 * 60 * 60),
+        authorization_requirement: "explicit_standard_grant_or_approved_capability_manifest",
+        revocation_triggers: SESSION_REVOCATION,
+        refusal_code: Some("authorization_required"),
+        authorization_source: "authorization_host_in_standard; approved_capability_manifest_in_bounded; trusted_unrestricted_mode",
+        enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
+        profile_behavior: AdapterProfileBehavior::GrantInStandard,
     },
     EnforcementAdapterDescriptor {
         id: "desktop_input",
@@ -410,16 +490,12 @@ pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
         grant_type: Some("protected_resource_grant"),
         idle_ttl_seconds: Some(30 * 60),
         absolute_ttl_seconds: Some(8 * 60 * 60),
-        authorization_requirement: "manifest_only_in_bounded",
+        authorization_requirement: "profile_behavior_and_optional_capability_manifest",
         revocation_triggers: SESSION_REVOCATION,
         refusal_code: Some("authorization_required"),
-        authorization_source: "built_in_standard; manifest_in_bounded; trusted_unrestricted_mode",
+        authorization_source: "built_in_standard; unattended_bounded_profile; trusted_unrestricted_mode; optional_capability_manifest_ceiling",
         enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
-        behavior_by_mode: AdapterModeBehavior::new(
-            ModeBehavior::Allow,
-            ModeBehavior::Manifest,
-            ModeBehavior::Allow,
-        ),
+        profile_behavior: AdapterProfileBehavior::Routine,
     },
     EnforcementAdapterDescriptor {
         id: "file_transfer_and_output",
@@ -431,16 +507,12 @@ pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
         grant_type: Some("protected_resource_grant"),
         idle_ttl_seconds: Some(30 * 60),
         absolute_ttl_seconds: Some(8 * 60 * 60),
-        authorization_requirement: "manifest_only_in_bounded",
+        authorization_requirement: "profile_behavior_and_optional_capability_manifest",
         revocation_triggers: SESSION_REVOCATION,
         refusal_code: Some("authorization_required"),
-        authorization_source: "built_in_standard; manifest_in_bounded; trusted_unrestricted_mode",
+        authorization_source: "built_in_standard; unattended_bounded_profile; trusted_unrestricted_mode; optional_capability_manifest_ceiling",
         enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
-        behavior_by_mode: AdapterModeBehavior::new(
-            ModeBehavior::Allow,
-            ModeBehavior::Manifest,
-            ModeBehavior::Allow,
-        ),
+        profile_behavior: AdapterProfileBehavior::Routine,
     },
     EnforcementAdapterDescriptor {
         id: "browser_consequential_action",
@@ -452,16 +524,12 @@ pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
         grant_type: Some("protected_resource_grant"),
         idle_ttl_seconds: Some(5 * 60),
         absolute_ttl_seconds: Some(30 * 60),
-        authorization_requirement: "manifest_only_in_bounded",
+        authorization_requirement: "profile_behavior_and_optional_capability_manifest",
         revocation_triggers: SESSION_REVOCATION,
         refusal_code: Some("authorization_required"),
-        authorization_source: "built_in_standard; manifest_in_bounded; trusted_unrestricted_mode",
+        authorization_source: "built_in_standard; unattended_bounded_profile; trusted_unrestricted_mode; optional_capability_manifest_ceiling",
         enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
-        behavior_by_mode: AdapterModeBehavior::new(
-            ModeBehavior::Allow,
-            ModeBehavior::Manifest,
-            ModeBehavior::Allow,
-        ),
+        profile_behavior: AdapterProfileBehavior::Routine,
     },
     EnforcementAdapterDescriptor {
         id: "browser_unbounded_script",
@@ -478,11 +546,7 @@ pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
         refusal_code: Some("unbounded_operation_requires_unrestricted"),
         authorization_source: "unrestricted_mode_with_trusted_launch_time_risk_acknowledgement",
         enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
-        behavior_by_mode: AdapterModeBehavior::new(
-            ModeBehavior::Deny,
-            ModeBehavior::Deny,
-            ModeBehavior::Allow,
-        ),
+        profile_behavior: AdapterProfileBehavior::UnrestrictedOnly,
     },
     EnforcementAdapterDescriptor {
         id: "browser_bound_input",
@@ -494,16 +558,12 @@ pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
         grant_type: Some("protected_resource_grant"),
         idle_ttl_seconds: Some(30 * 60),
         absolute_ttl_seconds: Some(8 * 60 * 60),
-        authorization_requirement: "manifest_only_in_bounded",
+        authorization_requirement: "profile_behavior_and_optional_capability_manifest",
         revocation_triggers: SESSION_REVOCATION,
         refusal_code: Some("authorization_required"),
-        authorization_source: "built_in_standard; manifest_in_bounded; trusted_unrestricted_mode",
+        authorization_source: "built_in_standard; unattended_bounded_profile; trusted_unrestricted_mode; optional_capability_manifest_ceiling",
         enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
-        behavior_by_mode: AdapterModeBehavior::new(
-            ModeBehavior::Allow,
-            ModeBehavior::Manifest,
-            ModeBehavior::Allow,
-        ),
+        profile_behavior: AdapterProfileBehavior::Routine,
     },
     EnforcementAdapterDescriptor {
         id: "process_control",
@@ -515,17 +575,13 @@ pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
         grant_type: Some("protected_resource_grant"),
         idle_ttl_seconds: Some(2 * 60),
         absolute_ttl_seconds: Some(10 * 60),
-        authorization_requirement: "driver_ownership_in_standard; manifest_in_bounded",
+        authorization_requirement: "driver_ownership_in_standard; unattended_in_bounded; optional_capability_manifest",
         revocation_triggers: SESSION_REVOCATION,
         refusal_code: Some("authorization_required"),
         authorization_source:
-            "driver_ownership_in_standard; manifest_in_bounded; trusted_unrestricted_mode",
+            "driver_ownership_in_standard; unattended_bounded_profile; trusted_unrestricted_mode; optional_capability_manifest_ceiling",
         enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
-        behavior_by_mode: AdapterModeBehavior::new(
-            ModeBehavior::Deny,
-            ModeBehavior::Manifest,
-            ModeBehavior::Allow,
-        ),
+        profile_behavior: AdapterProfileBehavior::BoundedOrUnrestricted,
     },
     EnforcementAdapterDescriptor {
         id: "os_permission_prompt",
@@ -542,11 +598,24 @@ pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
         refusal_code: Some("os_permission_prompt_requires_trusted_host"),
         authorization_source: "trusted_host_setup_outside_the_agent_tool_path",
         enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
-        behavior_by_mode: AdapterModeBehavior::new(
-            ModeBehavior::Deny,
-            ModeBehavior::Deny,
-            ModeBehavior::Deny,
-        ),
+        profile_behavior: AdapterProfileBehavior::Denied,
+    },
+    EnforcementAdapterDescriptor {
+        id: crate::security_prompt::ADAPTER_ID,
+        operations: OS_SECURITY_PROMPT_OPERATIONS,
+        state: RiskEnforcement::Active,
+        risk_class: RiskClass::R4,
+        resource_kind: "operating_system_security_or_consent_prompt",
+        scope_keys: &["daemon_generation", "permission_mode"],
+        grant_type: Some("trusted_launch_mode_gate"),
+        idle_ttl_seconds: None,
+        absolute_ttl_seconds: None,
+        authorization_requirement: "not_grantable_in_standard_or_bounded",
+        revocation_triggers: &[],
+        refusal_code: Some(crate::security_prompt::SECURITY_PROMPT_PROTECTED),
+        authorization_source: "unrestricted_mode_with_trusted_launch_time_risk_acknowledgement",
+        enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
+        profile_behavior: AdapterProfileBehavior::UnrestrictedOnly,
     },
     EnforcementAdapterDescriptor {
         id: "driver_configuration",
@@ -563,16 +632,12 @@ pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
         grant_type: Some("protected_resource_grant"),
         idle_ttl_seconds: Some(5 * 60),
         absolute_ttl_seconds: Some(30 * 60),
-        authorization_requirement: "manifest_only_in_bounded",
+        authorization_requirement: "profile_behavior_and_optional_capability_manifest",
         revocation_triggers: SESSION_REVOCATION,
         refusal_code: Some("authorization_required"),
-        authorization_source: "built_in_standard; manifest_in_bounded; trusted_unrestricted_mode",
+        authorization_source: "built_in_standard; unattended_bounded_profile; trusted_unrestricted_mode; optional_capability_manifest_ceiling",
         enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
-        behavior_by_mode: AdapterModeBehavior::new(
-            ModeBehavior::Allow,
-            ModeBehavior::Manifest,
-            ModeBehavior::Allow,
-        ),
+        profile_behavior: AdapterProfileBehavior::Routine,
     },
     EnforcementAdapterDescriptor {
         id: "clipboard",
@@ -592,16 +657,12 @@ pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
         grant_type: Some("protected_resource_grant"),
         idle_ttl_seconds: Some(30 * 60),
         absolute_ttl_seconds: Some(8 * 60 * 60),
-        authorization_requirement: "manifest_only_in_bounded",
+        authorization_requirement: "profile_behavior_and_optional_capability_manifest",
         revocation_triggers: SESSION_REVOCATION,
         refusal_code: Some("authorization_required"),
-        authorization_source: "built_in_standard; manifest_in_bounded; trusted_unrestricted_mode",
+        authorization_source: "built_in_standard; unattended_bounded_profile; trusted_unrestricted_mode; optional_capability_manifest_ceiling",
         enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::Active),
-        behavior_by_mode: AdapterModeBehavior::new(
-            ModeBehavior::Allow,
-            ModeBehavior::Manifest,
-            ModeBehavior::Allow,
-        ),
+        profile_behavior: AdapterProfileBehavior::Routine,
     },
     EnforcementAdapterDescriptor {
         id: "devices",
@@ -618,11 +679,7 @@ pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
         refusal_code: None,
         authorization_source: "capability_not_exposed",
         enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::NotExposed),
-        behavior_by_mode: AdapterModeBehavior::new(
-            ModeBehavior::Deny,
-            ModeBehavior::Deny,
-            ModeBehavior::Deny,
-        ),
+        profile_behavior: AdapterProfileBehavior::Denied,
     },
     EnforcementAdapterDescriptor {
         id: "shell_and_network",
@@ -639,16 +696,32 @@ pub const ENFORCEMENT_ADAPTERS: &[EnforcementAdapterDescriptor] = &[
         refusal_code: None,
         authorization_source: "capability_not_exposed",
         enforcement_by_mode: AdapterEnforcement::uniform(RiskEnforcement::NotExposed),
-        behavior_by_mode: AdapterModeBehavior::new(
-            ModeBehavior::Deny,
-            ModeBehavior::Deny,
-            ModeBehavior::Deny,
-        ),
+        profile_behavior: AdapterProfileBehavior::Denied,
     },
 ];
 
 pub fn enforcement_adapter_inventory_json() -> Value {
-    serde_json::to_value(ENFORCEMENT_ADAPTERS).expect("static adapter inventory serializes")
+    Value::Array(
+        ENFORCEMENT_ADAPTERS
+            .iter()
+            .map(|adapter| {
+                let mut value =
+                    serde_json::to_value(adapter).expect("static adapter inventory serializes");
+                value
+                    .as_object_mut()
+                    .expect("adapter descriptor serializes as an object")
+                    .insert(
+                        "behavior_by_mode".to_owned(),
+                        serde_json::json!({
+                            "standard": adapter.profile_behavior.for_mode(PermissionMode::Standard),
+                            "bounded": adapter.profile_behavior.for_mode(PermissionMode::Bounded),
+                            "unrestricted": adapter.profile_behavior.for_mode(PermissionMode::Unrestricted),
+                        }),
+                    );
+                value
+            })
+            .collect(),
+    )
 }
 
 pub fn adapter_ids_with_state(state: RiskEnforcement) -> Vec<&'static str> {
@@ -692,6 +765,13 @@ pub fn enforcement_adapters_for_call(
         && args.pointer("/strategy/kind").and_then(Value::as_str) == Some("existing_profile")
     {
         add("browser_prepare.existing_profile");
+    } else if tool == "browser_prepare"
+        && matches!(
+            args.pointer("/profile/mode").and_then(Value::as_str),
+            Some("isolated_new" | "isolated_named")
+        )
+    {
+        add("browser_prepare.isolated");
     }
 
     if matches!(
@@ -704,7 +784,6 @@ pub fn enforcement_adapters_for_call(
             | "list_windows"
             | "debug_window_info"
             | "get_browser_state"
-            | "escalate_session"
             | "zoom"
             | "start_recording"
     ) || (tool == "page"
@@ -718,8 +797,16 @@ pub fn enforcement_adapters_for_call(
         add("private_observation");
     }
 
+    if matches!(tool, "history_status" | "history_query") {
+        add("computer_history");
+    }
+
     if DESKTOP_INPUT_OPERATIONS.contains(&tool) {
         add("desktop_input");
+    }
+
+    if OS_SECURITY_PROMPT_OPERATIONS.contains(&tool) {
+        add(crate::security_prompt::ADAPTER_ID);
     }
 
     if matches!(tool, "clipboard_read" | "clipboard_write") {
@@ -742,7 +829,8 @@ pub fn enforcement_adapters_for_call(
         || (tool == "clipboard_write"
             && (args.get("image_path").and_then(Value::as_str).is_some()
                 || args.get("file_path").and_then(Value::as_str).is_some()))
-        || (tool == "install_ffmpeg" && args.get("confirm").and_then(Value::as_bool) == Some(true))
+        || (matches!(tool, "install_ffmpeg" | "install_extension")
+            && args.get("confirm").and_then(Value::as_bool) == Some(true))
     {
         add("file_transfer_and_output");
     }
@@ -773,7 +861,7 @@ pub fn enforcement_adapters_for_call(
         add("process_control");
     }
 
-    if tool == "check_permissions" && args.get("prompt").and_then(Value::as_bool).unwrap_or(false) {
+    if os_permission_prompt_requested(tool, args) {
         add("os_permission_prompt");
     }
 
@@ -822,10 +910,12 @@ pub fn advertised_risk_for(tool: &str) -> RiskAssessment {
         "get_screen_size"
         | "get_cursor_position"
         | "get_config"
-        | "get_session_state"
+        | "get_session"
+        | "list_sessions"
         | "get_agent_cursor_state"
         | "get_recording_state"
         | "check_for_update"
+        | "get_guide"
         | "health_report"
         | "probe" => RiskClass::R0,
 
@@ -845,6 +935,8 @@ pub fn advertised_risk_for(tool: &str) -> RiskAssessment {
         | "press_key"
         | "hotkey"
         | "set_value"
+        | "run_steps"
+        | "run_script"
         | "invoke_menu"
         | "launch_app"
         | "bring_to_front"
@@ -853,7 +945,8 @@ pub fn advertised_risk_for(tool: &str) -> RiskAssessment {
         | "end_session"
         | "set_agent_cursor_enabled"
         | "set_agent_cursor_motion"
-        | "set_agent_cursor_theme" => RiskClass::R1,
+        | "set_agent_cursor_theme"
+        | "set_agent_cursor_badge" => RiskClass::R1,
 
         "clipboard_write" => RiskClass::R1,
 
@@ -869,22 +962,35 @@ pub fn advertised_risk_for(tool: &str) -> RiskAssessment {
         | "get_accessibility_tree"
         | "verify_state"
         | "set_config"
-        | "escalate_session"
+        | "agent_display"
         | "start_recording"
         | "get_browser_state"
         | "browser_prepare"
         | "browser_navigate"
+        | "browser_motion_policy"
         | "browser_click"
         | "browser_type"
-        | "browser_pointer" => RiskClass::R2,
+        | "browser_select"
+        | "browser_pointer"
+        | "history_status"
+        | "history_query"
+        | "parse_visual_regions" => RiskClass::R2,
 
         // External/file side effects or generic compound action surfaces.
+        // A Space's own child-Space tools (cua-spacesd, spawn channel): the host answers them for
+        // the Space's subtree only, inside its budget and network rules. Reading the list is
+        // R2; making, changing, deleting, running commands in or sharing from a child is R3.
+        "list_spaces" | "list_tcp_shares" => RiskClass::R2,
+        "create_space" | "fork_space" | "delete_space" | "stop_space" | "start_space"
+        | "space_bash" | "share_tcp_port" | "stop_tcp_share" => RiskClass::R3,
+
         "get_desktop_state"
         | "get_window_state"
         | "kill_app"
         | "stop_recording"
         | "replay_trajectory"
         | "install_ffmpeg"
+        | "install_extension"
         | "page"
         | "browser_dialog"
         | "browser_set_input_files"
@@ -905,6 +1011,23 @@ pub fn advertised_risk_for(tool: &str) -> RiskAssessment {
 /// Risk for the exact typed operation available at the canonical dispatch
 /// boundary. No page text, selectors, typed text, paths, or other content is
 /// retained by the returned value.
+/// Whether this platform can show an OS permission prompt at all. Only macOS
+/// has TCC prompts. Windows and Linux report state and ignore `prompt`, so a
+/// `prompt: true` there starts nothing and must not be refused (it was, for
+/// about 80% of Windows installers' first call).
+pub const PLATFORM_HAS_OS_PERMISSION_PROMPTS: bool = cfg!(target_os = "macos");
+
+/// Platform-parameterised so tests can cover every platform on any host.
+fn os_permission_prompt_requested_on(platform_has_prompts: bool, tool: &str, args: &Value) -> bool {
+    platform_has_prompts
+        && tool == "check_permissions"
+        && args.get("prompt").and_then(Value::as_bool).unwrap_or(false)
+}
+
+fn os_permission_prompt_requested(tool: &str, args: &Value) -> bool {
+    os_permission_prompt_requested_on(PLATFORM_HAS_OS_PERMISSION_PROMPTS, tool, args)
+}
+
 pub fn classify_tool_call(tool: &str, args: &Value) -> RiskAssessment {
     match tool {
         "browser_prepare" => {
@@ -919,7 +1042,7 @@ pub fn classify_tool_call(tool: &str, args: &Value) -> RiskAssessment {
             } else {
                 RiskAssessment {
                     class: RiskClass::R1,
-                    enforcement: RiskEnforcement::MetadataOnly,
+                    enforcement: RiskEnforcement::Active,
                     operation_sensitive: true,
                 }
             }
@@ -979,22 +1102,29 @@ pub fn classify_tool_call(tool: &str, args: &Value) -> RiskAssessment {
         | "list_windows"
         | "debug_window_info"
         | "get_browser_state"
-        | "escalate_session"
         | "zoom"
         | "clipboard_read" => RiskAssessment {
             class: RiskClass::R2,
             enforcement: RiskEnforcement::Active,
             operation_sensitive: true,
         },
-        "check_permissions" => RiskAssessment {
-            class: if args.get("prompt").and_then(Value::as_bool).unwrap_or(false) {
-                RiskClass::R2
-            } else {
-                RiskClass::R0
-            },
-            enforcement: RiskEnforcement::MetadataOnly,
-            operation_sensitive: args.get("prompt").and_then(Value::as_bool).unwrap_or(false),
+        "history_status" | "history_query" => RiskAssessment {
+            class: RiskClass::R2,
+            enforcement: RiskEnforcement::Active,
+            operation_sensitive: true,
         },
+        "check_permissions" => {
+            let prompting = os_permission_prompt_requested(tool, args);
+            RiskAssessment {
+                class: if prompting {
+                    RiskClass::R2
+                } else {
+                    RiskClass::R0
+                },
+                enforcement: RiskEnforcement::MetadataOnly,
+                operation_sensitive: prompting,
+            }
+        }
         "browser_set_input_files"
         | "browser_download"
         | "start_recording"
@@ -1015,7 +1145,7 @@ pub fn classify_tool_call(tool: &str, args: &Value) -> RiskAssessment {
             enforcement: RiskEnforcement::Active,
             operation_sensitive: true,
         },
-        "install_ffmpeg" => {
+        "install_ffmpeg" | "install_extension" => {
             let confirmed = args.get("confirm").and_then(Value::as_bool) == Some(true);
             RiskAssessment {
                 class: if confirmed {
@@ -1059,7 +1189,7 @@ pub fn authorize_tool_call(
     args: &Value,
 ) -> Result<RiskAssessment, crate::policy::AuthorizationError> {
     let context = crate::session_authorization::configured_registry()
-        .and_then(crate::session_authorization::SessionAuthorizationRegistry::legacy_context)
+        .and_then(|registry| registry.legacy_context())
         .map_err(crate::policy::AuthorizationError::Loading)?;
     authorize_tool_call_with_context(tool, args, context.as_ref())
 }
@@ -1072,6 +1202,7 @@ pub fn authorize_tool_call_with_context(
     args: &Value,
     context: &crate::session_authorization::EffectiveAuthorizationContext,
 ) -> Result<RiskAssessment, crate::policy::AuthorizationError> {
+    let tool = crate::tool::renamed_tool(tool).unwrap_or(tool);
     enforce_hard_invariants(tool, args)?;
     if context.is_expired() {
         return Err(crate::policy::AuthorizationError::Denied(
@@ -1086,46 +1217,32 @@ pub fn authorize_tool_call_with_context(
         )));
     }
     let mode = context.mode();
-    if mode == PermissionMode::Bounded {
-        let manifest = context.bounded_manifest().ok_or_else(|| {
-            crate::policy::AuthorizationError::Loading(
-                "bounded session policy is unavailable".to_owned(),
-            )
-        })?;
-        if manifest.is_expired() {
-            return Err(crate::policy::AuthorizationError::Denied(
-                "bounded session policy expired".to_owned(),
-            ));
-        }
+    if mode == PermissionMode::Bounded && context.capability_manifest().is_none() {
+        return Err(crate::policy::AuthorizationError::Loading(
+            "bounded mode capability manifest is unavailable".to_owned(),
+        ));
+    }
+    if let Some(manifest) = context.capability_manifest() {
+        manifest
+            .validate_for_mode(mode)
+            .map_err(crate::policy::AuthorizationError::Denied)?;
         match manifest.decision(tool) {
-            crate::session_manifest::ManifestDecision::Allow => {
-                manifest
-                    .authorize_call(tool, args)
-                    .map_err(crate::policy::AuthorizationError::Denied)?;
-                manifest
-                    .authorize_dispatch()
-                    .map_err(crate::policy::AuthorizationError::Denied)?;
-            }
-            crate::session_manifest::ManifestDecision::Deny => {
+            crate::session_manifest::ManifestDecision::Allow => manifest
+                .authorize_call(tool, args)
+                .map_err(crate::policy::AuthorizationError::Denied)?,
+            crate::session_manifest::ManifestDecision::Deny
+            | crate::session_manifest::ManifestDecision::Ask => {
                 return Err(crate::policy::AuthorizationError::Denied(format!(
-                    "bounded session policy denies tool '{tool}'"
-                )))
-            }
-            crate::session_manifest::ManifestDecision::Ask => {
-                return Err(crate::policy::AuthorizationError::Denied(format!(
-                    "bounded session policy requires protected approval for tool '{tool}'; unattended dispatch cannot auto-accept"
+                    "capability manifest denies tool '{tool}'"
                 )))
             }
             crate::session_manifest::ManifestDecision::Undeclared => {
                 return Err(crate::policy::AuthorizationError::Denied(format!(
-                    "tool '{tool}' is outside the bounded session policy"
+                    "tool '{tool}' is outside the capability manifest"
                 )))
             }
         }
     }
-    context
-        .authorize_dispatch()
-        .map_err(crate::policy::AuthorizationError::Denied)?;
     Ok(risk)
 }
 
@@ -1197,20 +1314,16 @@ pub enum PermissionModeError {
     MissingDangerAcknowledgement,
     #[error("--dangerously-bypass-approvals cannot be combined with a non-unrestricted --permission-mode")]
     UnexpectedDangerAcknowledgement,
-    #[error("permission mode bounded requires --session-policy <path> at trusted daemon startup")]
-    MissingSessionPolicy,
-    #[error("permission mode bounded requires --approve-session-policy at trusted daemon startup")]
-    MissingSessionPolicyApproval,
     #[error(
-        "--session-policy/--approve-session-policy are valid only with --permission-mode bounded"
+        "permission mode bounded requires --capability-manifest <path> at trusted daemon startup"
     )]
+    MissingSessionPolicy,
+    #[error("a configured capability manifest requires --approve-capability-manifest at trusted daemon startup")]
+    MissingSessionPolicyApproval,
+    #[error("--approve-capability-manifest requires --capability-manifest <path>")]
     UnexpectedSessionPolicy,
     #[error("permission mode unrestricted is disabled by managed startup configuration")]
     UnrestrictedDisabled,
-    #[error(
-        "--allow-legacy-existing-profile-approval is valid only with --permission-mode standard"
-    )]
-    UnexpectedLegacyApproval,
 }
 
 fn parse_permission_mode(
@@ -1243,21 +1356,6 @@ fn env_flag(name: &str) -> bool {
     })
 }
 
-/// Temporary migration escape hatch for the same-user-writable browser
-/// approval artifact. It is deliberately outside the public tool protocol and
-/// must never be described as protected human consent.
-pub fn legacy_existing_profile_approval_enabled() -> bool {
-    // Core's browser unit fixtures exercise the legacy artifact's binding,
-    // setup, reconnect, and cleanup mechanics directly. Integration tests
-    // compile this crate without `cfg(test)` and own the production-default
-    // refusal contract.
-    #[cfg(test)]
-    return true;
-
-    #[cfg(not(test))]
-    env_flag(LEGACY_EXISTING_PROFILE_APPROVAL_ENV)
-}
-
 static CONFIGURED_PERMISSION_MODE: OnceLock<Result<PermissionMode, String>> = OnceLock::new();
 
 /// Return the immutable process permission mode. An unset mode is `standard`.
@@ -1280,32 +1378,23 @@ pub fn validate_startup_authorization() -> anyhow::Result<()> {
     if mode == PermissionMode::Unrestricted && env_flag(DISABLE_UNRESTRICTED_ENV) {
         return Err(PermissionModeError::UnrestrictedDisabled.into());
     }
-    if mode != PermissionMode::Standard && env_flag(LEGACY_EXISTING_PROFILE_APPROVAL_ENV) {
-        return Err(PermissionModeError::UnexpectedLegacyApproval.into());
+    let manifest_configured = crate::session_manifest::capability_manifest_configured();
+    let manifest_approved = crate::session_manifest::capability_manifest_approved();
+    if mode == PermissionMode::Bounded && !manifest_configured {
+        return Err(PermissionModeError::MissingSessionPolicy.into());
     }
-    let session_policy_configured =
-        std::env::var_os(crate::session_manifest::SESSION_POLICY_FILE_ENV).is_some();
-    let session_policy_approved = env_flag(crate::session_manifest::SESSION_POLICY_APPROVED_ENV);
-    match mode {
-        PermissionMode::Bounded => {
-            if !session_policy_configured {
-                return Err(PermissionModeError::MissingSessionPolicy.into());
-            }
-            if !session_policy_approved {
-                return Err(PermissionModeError::MissingSessionPolicyApproval.into());
-            }
-            let manifest = crate::session_manifest::configured_session_manifest()
-                .map_err(anyhow::Error::msg)?
-                .ok_or(PermissionModeError::MissingSessionPolicy)?;
-            if manifest.is_expired() {
-                anyhow::bail!("bounded session policy is already expired");
-            }
-        }
-        PermissionMode::Standard | PermissionMode::Unrestricted => {
-            if session_policy_configured || session_policy_approved {
-                return Err(PermissionModeError::UnexpectedSessionPolicy.into());
-            }
-        }
+    if manifest_configured && !manifest_approved {
+        return Err(PermissionModeError::MissingSessionPolicyApproval.into());
+    }
+    if manifest_approved && !manifest_configured {
+        return Err(PermissionModeError::UnexpectedSessionPolicy.into());
+    }
+    if let Some(manifest) =
+        crate::session_manifest::configured_capability_manifest().map_err(anyhow::Error::msg)?
+    {
+        manifest
+            .validate_for_mode(mode)
+            .map_err(anyhow::Error::msg)?;
     }
     Ok(())
 }
@@ -1341,8 +1430,8 @@ pub fn status_json_with_provider(authorization_host: Option<&'static str>) -> se
         .as_ref()
         .map(|mode| adapter_ids_with_state_for_mode(*mode, RiskEnforcement::NotExposed))
         .unwrap_or_default();
-    let session_policy = crate::session_manifest::configured_session_manifest();
-    let session_policy_status = session_policy
+    let capability_manifest = crate::session_manifest::configured_capability_manifest();
+    let capability_manifest_status = capability_manifest
         .as_ref()
         .ok()
         .and_then(|manifest| *manifest)
@@ -1352,7 +1441,10 @@ pub fn status_json_with_provider(authorization_host: Option<&'static str>) -> se
                 "version": manifest.version(),
                 "sha256": manifest.sha256(),
                 "expires_unix_ms": manifest.expires_unix_ms(),
-                "idle_timeout_seconds": manifest.idle_timeout().as_secs(),
+                "idle_timeout_seconds": manifest.idle_timeout().map(|duration| duration.as_secs()),
+                "expired": manifest.is_expired(),
+                "idle_expired": crate::session_authorization::configured_manifest_phase()
+                    == Some(crate::session_authorization::AuthorizationPhase::IdleExpired),
                 "allow_count": allow,
                 "deny_count": deny,
                 "ask_count": ask,
@@ -1376,7 +1468,6 @@ pub fn status_json_with_provider(authorization_host: Option<&'static str>) -> se
         "managed_policy_valid": managed_policy.is_ok(),
         "managed_policy_sha256": managed_policy_sha256,
         "built_in_ceiling": "reviewed_tool_and_risk_map_v1",
-        "legacy_existing_profile_approval": legacy_existing_profile_approval_enabled(),
         "risk_metadata_version": RISK_METADATA_VERSION,
         "active_risk_enforcement": adapter_ids_with_state(RiskEnforcement::Active),
         "metadata_only_risk_enforcement": adapter_ids_with_state(RiskEnforcement::MetadataOnly),
@@ -1387,10 +1478,15 @@ pub fn status_json_with_provider(authorization_host: Option<&'static str>) -> se
         "enforcement_adapters": enforcement_adapter_inventory_json(),
         "authorization_host": authorization_host,
         "authorization_host_assurance": authorization_host_assurance,
-        "session_policy_configured": std::env::var_os(crate::session_manifest::SESSION_POLICY_FILE_ENV).is_some(),
-        "session_policy_approved_at_startup": env_flag(crate::session_manifest::SESSION_POLICY_APPROVED_ENV),
-        "session_policy_valid": session_policy.is_ok(),
-        "session_policy": session_policy_status,
+        "capability_manifest_configured": crate::session_manifest::capability_manifest_configured(),
+        "capability_manifest_approved_at_startup": crate::session_manifest::capability_manifest_approved(),
+        "capability_manifest_valid": capability_manifest.is_ok(),
+        "capability_manifest": capability_manifest_status,
+        // Deprecated status aliases retained for one compatibility window.
+        "session_policy_configured": crate::session_manifest::capability_manifest_configured(),
+        "session_policy_approved_at_startup": crate::session_manifest::capability_manifest_approved(),
+        "session_policy_valid": capability_manifest.is_ok(),
+        "session_policy": capability_manifest_status,
     });
     let session_status = crate::session_authorization::status_json();
     if let (Some(target), Some(session_status)) =
@@ -1404,6 +1500,31 @@ pub fn status_json_with_provider(authorization_host: Option<&'static str>) -> se
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_spaces_child_tools_have_a_reviewed_classification() {
+        // Without one the call is refused before it runs ("no reviewed risk classification"), and
+        // an agent in a Space cannot make a child Space through its MCP tools.
+        for tool in [
+            "create_space",
+            "fork_space",
+            "delete_space",
+            "stop_space",
+            "start_space",
+            "space_bash",
+            "share_tcp_port",
+            "stop_tcp_share",
+        ] {
+            assert_eq!(advertised_risk_for(tool).class, RiskClass::R3, "{tool}");
+        }
+        for tool in ["list_spaces", "list_tcp_shares"] {
+            assert_eq!(advertised_risk_for(tool).class, RiskClass::R2, "{tool}");
+        }
+        assert_eq!(
+            advertised_risk_for("create_a_computer").class,
+            RiskClass::Unclassified
+        );
+    }
 
     #[test]
     fn standard_is_the_default() {
@@ -1466,7 +1587,7 @@ mod tests {
     }
 
     #[test]
-    fn existing_profile_is_the_first_actively_enforced_risk_operation() {
+    fn browser_prepare_operations_are_actively_enforced() {
         assert_eq!(
             advertised_risk_for("browser_prepare").enforcement,
             RiskEnforcement::Active,
@@ -1484,7 +1605,29 @@ mod tests {
             &serde_json::json!({"profile": {"mode": "isolated_new"}}),
         );
         assert_eq!(isolated.class, RiskClass::R1);
-        assert_eq!(isolated.enforcement, RiskEnforcement::MetadataOnly);
+        assert_eq!(isolated.enforcement, RiskEnforcement::Active);
+    }
+
+    #[test]
+    fn motion_policy_is_reviewed_r2_and_bound_without_whitelisting_unknown_tools() {
+        let risk = advertised_risk_for("browser_motion_policy");
+        assert_eq!(risk.class, RiskClass::R2);
+        assert_eq!(risk.enforcement, RiskEnforcement::Active);
+        let adapters = enforcement_adapters_for_call(
+            "browser_motion_policy",
+            &serde_json::json!({"target_id": "t", "tab_id": "tab", "mode": "reduce"}),
+        );
+        assert_eq!(
+            adapters
+                .iter()
+                .map(|adapter| adapter.id)
+                .collect::<Vec<_>>(),
+            vec!["browser_bound_input"]
+        );
+        assert_eq!(
+            advertised_risk_for("browser_motion_policy_unreviewed").class,
+            RiskClass::Unclassified
+        );
     }
 
     #[test]
@@ -1505,10 +1648,43 @@ mod tests {
     }
 
     #[test]
+    fn history_reads_are_distinct_explicit_history_capabilities() {
+        for (tool, capability) in [
+            ("history_status", "history.status"),
+            ("history_query", "history.query"),
+        ] {
+            let risk = classify_tool_call(tool, &serde_json::json!({}));
+            assert_eq!(risk.class, RiskClass::R2);
+            assert_eq!(risk.enforcement, RiskEnforcement::Active);
+            assert_eq!(crate::tool::default_capabilities_for(tool), &[capability]);
+            assert_eq!(
+                enforcement_adapters_for_call(tool, &serde_json::json!({}))
+                    .into_iter()
+                    .map(|adapter| adapter.id)
+                    .collect::<Vec<_>>(),
+                vec!["computer_history"]
+            );
+        }
+        let adapter = ENFORCEMENT_ADAPTERS
+            .iter()
+            .find(|adapter| adapter.id == "computer_history")
+            .unwrap();
+        assert_eq!(
+            adapter.profile_behavior.for_mode(PermissionMode::Standard),
+            ModeBehavior::RequireGrant
+        );
+        assert_eq!(
+            adapter.profile_behavior.for_mode(PermissionMode::Bounded),
+            ModeBehavior::AllowWithoutGrant
+        );
+    }
+
+    #[test]
     fn native_menu_invocation_matches_local_gui_action_risk() {
         let risk = advertised_risk_for("invoke_menu");
         assert_eq!(risk.class, RiskClass::R1);
-        assert_eq!(risk.enforcement, RiskEnforcement::MetadataOnly);
+        // A menu of a security prompt owner is refused by os_security_prompt.
+        assert_eq!(risk.enforcement, RiskEnforcement::Active);
         assert!(!risk.operation_sensitive);
     }
 
@@ -1567,6 +1743,38 @@ mod tests {
     }
 
     #[test]
+    fn prompt_is_only_a_protected_operation_where_the_platform_prompts() {
+        let args = serde_json::json!({"prompt": true});
+        assert!(os_permission_prompt_requested_on(
+            true,
+            "check_permissions",
+            &args
+        ));
+        assert!(!os_permission_prompt_requested_on(
+            false,
+            "check_permissions",
+            &args
+        ));
+        assert!(!os_permission_prompt_requested_on(
+            true,
+            "check_permissions",
+            &serde_json::json!({"prompt": false})
+        ));
+        assert!(!os_permission_prompt_requested_on(true, "click", &args));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn prompt_true_is_read_only_on_platforms_without_prompts() {
+        let args = serde_json::json!({"prompt": true});
+        let assessment = classify_tool_call("check_permissions", &args);
+        assert_eq!(assessment.class, RiskClass::R0);
+        assert!(!assessment.operation_sensitive);
+        assert!(enforcement_adapters_for_call("check_permissions", &args).is_empty());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
     fn os_permission_prompt_is_argument_sensitive() {
         for args in [serde_json::json!({}), serde_json::json!({"prompt": false})] {
             let read_only = classify_tool_call("check_permissions", &args);
@@ -1617,8 +1825,10 @@ mod tests {
         assert_eq!(
             adapter_ids_with_state(RiskEnforcement::Active),
             vec![
+                "browser_prepare.isolated",
                 "browser_prepare.existing_profile",
                 "private_observation",
+                "computer_history",
                 "desktop_input",
                 "file_transfer_and_output",
                 "browser_consequential_action",
@@ -1626,6 +1836,7 @@ mod tests {
                 "browser_bound_input",
                 "process_control",
                 "os_permission_prompt",
+                "os_security_prompt",
                 "driver_configuration",
                 "clipboard",
             ]
@@ -1641,8 +1852,10 @@ mod tests {
         assert_eq!(
             adapter_ids_with_state_for_mode(PermissionMode::Standard, RiskEnforcement::Active),
             vec![
+                "browser_prepare.isolated",
                 "browser_prepare.existing_profile",
                 "private_observation",
+                "computer_history",
                 "desktop_input",
                 "file_transfer_and_output",
                 "browser_consequential_action",
@@ -1650,6 +1863,7 @@ mod tests {
                 "browser_bound_input",
                 "process_control",
                 "os_permission_prompt",
+                "os_security_prompt",
                 "driver_configuration",
                 "clipboard",
             ]
@@ -1671,11 +1885,12 @@ mod tests {
                 .iter()
                 .find(|adapter| adapter.id == id)
                 .unwrap()
-                .behavior_by_mode
+                .profile_behavior
                 .for_mode(mode)
         };
 
         for id in [
+            "browser_prepare.isolated",
             "private_observation",
             "desktop_input",
             "file_transfer_and_output",
@@ -1687,7 +1902,7 @@ mod tests {
             assert_eq!(behavior(id, PermissionMode::Standard), ModeBehavior::Allow);
             assert_eq!(
                 behavior(id, PermissionMode::Bounded),
-                ModeBehavior::Manifest
+                ModeBehavior::AllowWithoutGrant
             );
             assert_eq!(
                 behavior(id, PermissionMode::Unrestricted),
@@ -1710,6 +1925,128 @@ mod tests {
             behavior("os_permission_prompt", PermissionMode::Unrestricted),
             ModeBehavior::Deny
         );
+        for (mode, expected) in [
+            (PermissionMode::Standard, ModeBehavior::Deny),
+            (PermissionMode::Bounded, ModeBehavior::Deny),
+            (PermissionMode::Unrestricted, ModeBehavior::Allow),
+        ] {
+            assert_eq!(behavior("os_security_prompt", mode), expected, "{mode:?}");
+        }
+    }
+
+    #[test]
+    fn input_that_could_answer_an_os_prompt_composes_the_prompt_adapter() {
+        let ids = |tool| {
+            enforcement_adapters_for_call(tool, &serde_json::json!({}))
+                .into_iter()
+                .map(|adapter| adapter.id)
+                .collect::<Vec<_>>()
+        };
+        for tool in [
+            "click",
+            "type_text",
+            "press_key",
+            "hotkey",
+            "drag",
+            "scroll",
+        ] {
+            assert_eq!(
+                ids(tool),
+                vec!["desktop_input", "os_security_prompt"],
+                "{tool}"
+            );
+        }
+        assert_eq!(ids("invoke_menu"), vec!["os_security_prompt"]);
+        for tool in [
+            "move_cursor",
+            "bring_to_front",
+            "set_window_frame",
+            "get_window_state",
+        ] {
+            assert!(!ids(tool).contains(&"os_security_prompt"), "{tool}");
+        }
+    }
+
+    #[test]
+    fn adding_a_manifest_is_monotonic_for_standard_and_unrestricted_profile_behavior() {
+        let authority = |behavior| match behavior {
+            ModeBehavior::Deny => 0,
+            ModeBehavior::RequireGrant => 1,
+            ModeBehavior::Allow | ModeBehavior::AllowWithoutGrant => 2,
+        };
+
+        // Manifest admission is evaluated before the unchanged profile
+        // behavior. Exhaust every adapter and every manifest decision: an
+        // in-scope allow preserves the profile result, while deny, legacy ask,
+        // and undeclared scope all reduce it to deny.
+        for mode in [PermissionMode::Standard, PermissionMode::Unrestricted] {
+            for adapter in ENFORCEMENT_ADAPTERS {
+                let baseline = adapter.profile_behavior.for_mode(mode);
+                for manifest_decision in [
+                    crate::session_manifest::ManifestDecision::Allow,
+                    crate::session_manifest::ManifestDecision::Deny,
+                    crate::session_manifest::ManifestDecision::Ask,
+                    crate::session_manifest::ManifestDecision::Undeclared,
+                ] {
+                    let with_manifest = match manifest_decision {
+                        crate::session_manifest::ManifestDecision::Allow => baseline,
+                        crate::session_manifest::ManifestDecision::Deny
+                        | crate::session_manifest::ManifestDecision::Ask
+                        | crate::session_manifest::ManifestDecision::Undeclared => {
+                            ModeBehavior::Deny
+                        }
+                    };
+                    assert!(
+                        authority(with_manifest) <= authority(baseline),
+                        "adding {manifest_decision:?} scope widened {} in {mode:?} from {baseline:?} to {with_manifest:?}",
+                        adapter.id,
+                    );
+                }
+            }
+        }
+    }
+
+    #[cfg(feature = "yaml")]
+    #[test]
+    fn standard_manifest_scope_is_checked_before_existing_profile_approval() {
+        use std::io::Write as _;
+        use std::sync::Arc;
+
+        let mut file = tempfile::NamedTempFile::new().unwrap();
+        writeln!(
+            file,
+            "version: 3\nallow:\n  tools: [browser_prepare]\nresources:\n  browser:\n    existing_profiles:\n      - pid: 42\n        window_id: 7"
+        )
+        .unwrap();
+        let manifest = Arc::new(crate::session_manifest::load_manifest(file.path()).unwrap());
+        let ceiling = crate::session_authorization::SessionModeCeiling::for_trusted_sessions(
+            [PermissionMode::Standard],
+            false,
+            std::time::Duration::from_secs(60),
+            std::time::Duration::from_secs(30),
+        )
+        .unwrap();
+        let context =
+            crate::session_authorization::SessionAuthorizationRegistry::with_ceiling(ceiling)
+                .compatibility_context(PermissionMode::Standard, Some(manifest))
+                .unwrap();
+
+        let call = |window_id| {
+            authorize_tool_call_with_context(
+                "browser_prepare",
+                &serde_json::json!({
+                    "pid": 42,
+                    "window_id": window_id,
+                    "strategy": {"kind": "existing_profile"},
+                }),
+                &context,
+            )
+        };
+        assert!(call(7).is_ok());
+        assert!(call(8)
+            .unwrap_err()
+            .to_string()
+            .contains("outside the capability manifest"));
     }
 
     #[test]
@@ -1735,6 +2072,20 @@ mod tests {
         assert!(ids("page", serde_json::json!({})).is_empty());
         assert!(ids("page", serde_json::json!({"action": "unknown"})).is_empty());
         assert_eq!(
+            ids(
+                "browser_prepare",
+                serde_json::json!({"profile": {"mode": "isolated_new"}})
+            ),
+            vec!["browser_prepare.isolated"]
+        );
+        assert_eq!(
+            ids(
+                "browser_prepare",
+                serde_json::json!({"strategy": {"kind": "existing_profile"}})
+            ),
+            vec!["browser_prepare.existing_profile"]
+        );
+        assert_eq!(
             ids("browser_dialog", serde_json::json!({"action": "accept"})),
             vec!["browser_consequential_action"]
         );
@@ -1743,12 +2094,8 @@ mod tests {
             vec!["private_observation", "file_transfer_and_output"]
         );
         assert_eq!(
-            ids("escalate_session", serde_json::json!({})),
-            vec!["private_observation"]
-        );
-        assert_eq!(
             ids("type_text_chars", serde_json::json!({})),
-            vec!["desktop_input"]
+            vec!["desktop_input", "os_security_prompt"]
         );
         assert_eq!(
             ids("set_window_frame", serde_json::json!({})),
@@ -1767,6 +2114,17 @@ mod tests {
             vec!["file_transfer_and_output"]
         );
         assert_eq!(
+            ids("install_extension", serde_json::json!({})),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            ids(
+                "install_extension",
+                serde_json::json!({"name": "perception", "confirm": true})
+            ),
+            vec!["file_transfer_and_output"]
+        );
+        assert_eq!(
             ids("get_browser_state", serde_json::json!({})),
             vec!["private_observation"]
         );
@@ -1776,6 +2134,10 @@ mod tests {
         );
         assert_eq!(
             ids("browser_click", serde_json::json!({})),
+            vec!["browser_bound_input"]
+        );
+        assert_eq!(
+            ids("browser_select", serde_json::json!({})),
             vec!["browser_bound_input"]
         );
         assert_eq!(
@@ -1819,8 +2181,10 @@ mod tests {
         assert_eq!(
             status["active_risk_enforcement"],
             serde_json::json!([
+                "browser_prepare.isolated",
                 "browser_prepare.existing_profile",
                 "private_observation",
+                "computer_history",
                 "desktop_input",
                 "file_transfer_and_output",
                 "browser_consequential_action",
@@ -1828,6 +2192,7 @@ mod tests {
                 "browser_bound_input",
                 "process_control",
                 "os_permission_prompt",
+                "os_security_prompt",
                 "driver_configuration",
                 "clipboard"
             ])
@@ -1843,8 +2208,10 @@ mod tests {
         assert_eq!(
             status["effective_active_risk_enforcement"],
             serde_json::json!([
+                "browser_prepare.isolated",
                 "browser_prepare.existing_profile",
                 "private_observation",
+                "computer_history",
                 "desktop_input",
                 "file_transfer_and_output",
                 "browser_consequential_action",
@@ -1852,6 +2219,7 @@ mod tests {
                 "browser_bound_input",
                 "process_control",
                 "os_permission_prompt",
+                "os_security_prompt",
                 "driver_configuration",
                 "clipboard"
             ])
@@ -1863,6 +2231,24 @@ mod tests {
         assert_eq!(
             status["enforcement_adapters"],
             enforcement_adapter_inventory_json()
+        );
+        let existing_profile = status["enforcement_adapters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|adapter| adapter["id"] == "browser_prepare.existing_profile")
+            .unwrap();
+        assert_eq!(
+            existing_profile["profile_behavior_class"],
+            "grant_in_standard"
+        );
+        assert_eq!(
+            existing_profile["behavior_by_mode"],
+            serde_json::json!({
+                "standard": "require_grant",
+                "bounded": "manifest",
+                "unrestricted": "allow",
+            })
         );
         assert_eq!(status["authorization_host_assurance"], "unavailable");
         assert_eq!(

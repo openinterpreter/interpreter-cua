@@ -3,9 +3,24 @@ Interpreter CUA fork
 This repository is an Interpreter-maintained fork of Cua:
 https://github.com/trycua/cua
 
-The upstream Git history is retained. Cua is distributed under the MIT License;
-the upstream Cua AI, Inc. copyright and license text are preserved in
-LICENSE.md.
+The upstream Git history is retained. The upstream Cua AI, Inc. copyright and
+licence texts are preserved unchanged: the root LICENSE.md (MIT) covers the
+repository unless a subdirectory carries its own LICENSE file. Upstream lists
+those exceptions in legal/LICENSING.md; they include source-available
+FSL-1.1-MIT directories (Cua Spaces apps, libs/cua-spacesd, several
+libs/cua/crates/* crates, libs/cua-driver-bench and some examples), an
+AGPL-3.0-or-later package (libs/python/som) and third-party licences such as
+the model licences under
+libs/cua-driver/rust/crates/cua-perception/models/licenses/. Third-party
+notices remain in legal/THIRD_PARTY_NOTICES.md and the THIRD_PARTY_NOTICES.md
+files beside the code they cover. Each path keeps the licence upstream gives it.
+
+"Cua", "Cua Spaces", "Cua Driver" and the Cua logo are trademarks of Cua AI,
+Inc. (legal/TRADEMARKS.md). Their use in this fork refers to the upstream
+project and its components; it does not imply endorsement by Cua AI, Inc.
+The Cua Contributor License Agreement (legal/CLA.md) governs contributions to
+the upstream repository; this fork uses Developer Certificate of Origin
+sign-off (.github/CONTRIBUTING.md).
 
 Interpreter-specific maintenance currently focuses on the native computer-use
 driver used by Interpreter Workstation, particularly libs/cua-driver and its
