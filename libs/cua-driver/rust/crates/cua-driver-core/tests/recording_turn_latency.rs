@@ -10,6 +10,7 @@
 //! clicks refused before any input was dispatched.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -30,12 +31,49 @@ const BUDGETED_PID: i64 = 4102;
 
 static STATE_CALLS: AtomicUsize = AtomicUsize::new(0);
 
+// Single-test binary. Record hook offsets, not inferred causes: a state
+// worker may run late or not at all, so number workers in observed order.
+static SHOTS: [OnceLock<Instant>; 2] = [OnceLock::new(), OnceLock::new()];
+static CLICK: OnceLock<Instant> = OnceLock::new();
+static STATE_START: [OnceLock<Instant>; 2] = [OnceLock::new(), OnceLock::new()];
+static STATE_END: [OnceLock<Instant>; 2] = [OnceLock::new(), OnceLock::new()];
+
+fn timing(start: Instant, elapsed: Duration) -> String {
+    let offset = |mark: &OnceLock<Instant>| {
+        mark.get()
+            .and_then(|t| t.checked_duration_since(start))
+            .filter(|t| *t <= elapsed)
+            .map(|t| t.as_micros())
+    };
+    format!(
+        "third invoke offsets (us): shots={:?}, state_enter={:?}, state_exit={:?}, click={:?}, return={}",
+        SHOTS.each_ref().map(offset),
+        STATE_START.each_ref().map(offset),
+        STATE_END.each_ref().map(offset),
+        offset(&CLICK),
+        elapsed.as_micros(),
+    )
+}
+
 fn install_hooks() {
     let png = cua_driver_core::image_utils::encode_rgba_to_png(&[255; 16], 2, 2).unwrap();
-    set_screenshot_fn(move |_, _| Some(png.clone()));
+    set_screenshot_fn(move |_, pid| {
+        if pid == Some(BUDGETED_PID) {
+            let _ = SHOTS[usize::from(CLICK.get().is_some())].set(Instant::now());
+        }
+        Some(png.clone())
+    });
     set_budgeted_ax_snapshot_fn(|window_id, pid, budget: StateCaptureBudget| {
         STATE_CALLS.fetch_add(1, Ordering::SeqCst);
-        match pid {
+        let slot = if pid == Some(BUDGETED_PID) {
+            let entered = Instant::now();
+            STATE_START
+                .iter()
+                .position(|mark| mark.set(entered).is_ok())
+        } else {
+            None
+        };
+        let result = match pid {
             Some(SLOW_PID) => {
                 std::thread::sleep(SLOW_PROVIDER);
                 Some(br#"{"tree_markdown":"late"}"#.to_vec())
@@ -53,7 +91,11 @@ fn install_hooks() {
                 "timeout_ms": budget.timeout_ms,
             }))
             .ok(),
+        };
+        if let Some(index) = slot {
+            let _ = STATE_END[index].set(Instant::now());
         }
+        result
     });
 }
 
@@ -70,6 +112,9 @@ impl Tool for FakeClick {
     }
 
     async fn invoke(&self, args: Value) -> ToolResult {
+        if args["pid"].as_i64() == Some(BUDGETED_PID) {
+            let _ = CLICK.set(Instant::now());
+        }
         if args.get("capture_id").is_some() {
             return ToolResult::error(
                 "capture binding failed: capture id is unknown. Not dispatching click.",
@@ -195,7 +240,14 @@ async fn recorded_actions_stay_bounded_with_a_slow_accessibility_provider() {
             json!({"pid": BUDGETED_PID, "window_id": 8, "x": 1, "y": 1}),
         )
         .await;
-    assert!(started.elapsed() < backstop);
+    let elapsed = started.elapsed();
+    // Sample before formatting or reading evidence. Emit the hook trace
+    // even if a subsequent manifest check fails. None means unobserved.
+    eprintln!("{}", timing(started, elapsed));
+    assert!(
+        elapsed < backstop,
+        "third recorded click took {elapsed:?} (strict backstop {backstop:?})"
+    );
     let turn = directory.path().join("turn-00003");
     let manifest = evidence(&turn);
     for phase in ["before", "after"] {
