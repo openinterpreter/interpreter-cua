@@ -48,3 +48,19 @@ jobs:
         # windows or cursor-overlay settings and make otherwise isolated
         # assertions interfere with each other.
         run: cargo test --workspace --locked --no-fail-fast -- --test-threads=1
+
+  licence-boundary:
+    # Cheap: resolves the driver's dependency graph with `cargo metadata`
+    # (no compilation) and fails if it crosses the licence boundary stated in
+    # the README (no FSL, BUSL, SSPL, Elastic or GPL-family crates, no crates
+    # under FSL/AGPL directories, no perception runtime, no git sources).
+    name: cua-driver licence boundary
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Self-test the boundary check
+        run: python3 .github/scripts/tests/test_check_cua_driver_licence_boundary.py
+      - name: Check the driver's resolved dependency graph
+        run: python3 .github/scripts/check_cua_driver_licence_boundary.py

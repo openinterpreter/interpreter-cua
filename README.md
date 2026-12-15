@@ -1,17 +1,41 @@
 > [!IMPORTANT]
-> This repository is an Interpreter-maintained fork of
-> [trycua/cua](https://github.com/trycua/cua), used to develop and pin the local
-> computer-use driver integrated by Interpreter Workstation. The upstream Git
-> history, licences (MIT by default, with the per-directory exceptions listed
-> in [legal/LICENSING.md](legal/LICENSING.md)), Cua AI copyright, and project
-> documentation are intentionally preserved.
+> **Interpreter CUA** is a fork of [trycua/cua](https://github.com/trycua/cua)
+> by Cua AI, Inc. It is maintained by Interpreter to develop the `cua-driver`
+> computer-use driver that Interpreter Work builds and ships. The upstream Git
+> history, copyright notices and licence files are kept unchanged.
 >
-> Interpreter currently validates its changes against the native driver under
-> `libs/cua-driver`, including the Rust driver used by Workstation. The presence
-> of upstream sandbox, benchmark, VM, SDK, or cloud-service code does not imply
-> that Interpreter operates those services or is compatible with `cua.ai`.
-> Upstream links below remain for attribution and upstream documentation. See
-> [NOTICE](NOTICE) for the maintenance boundary.
+> The driver in `libs/cua-driver` is MIT-licensed under the root
+> [LICENSE.md](LICENSE.md); [legal/LICENSING.md](legal/LICENSING.md) lists the
+> licence of every directory.
+>
+> What this fork changes:
+>
+> - Remote telemetry and upstream update checks are switched off in the driver
+>   ([`distribution.rs`](libs/cua-driver/rust/crates/cua-driver/src/distribution.rs)).
+> - Upstream GitHub Actions workflows run only in `trycua/cua`, not here; the
+>   fork tests the Rust driver on Linux, macOS and Windows in its own workflow.
+> - The macOS driver adds window tools (`focus_window`, `close_window`,
+>   `set_window_bounds`) and reports accessibility element bounds; the Windows
+>   driver reports cursor state from its own registry.
+> - Contributions use Developer Certificate of Origin sign-off
+>   ([CONTRIBUTING](.github/CONTRIBUTING.md)).
+>
+> Other directories keep their own upstream licences. The Cua Spaces apps under
+> `apps/`, `libs/cua-spacesd`, a number of crates under `libs/cua/crates`,
+> `libs/cua-driver-bench` and some examples are under the Functional Source
+> License (FSL-1.1-MIT), and `libs/python/som` is under AGPL-3.0-or-later.
+> Interpreter Work builds and ships only the `cua-driver` binary from
+> `libs/cua-driver/rust`. That build compiles the MIT-licensed driver crates and
+> three MIT-licensed crates from `libs/cua/crates` (`cua-home`,
+> `cua-telemetry`, `cua-agent-setup`) together with third-party crates; it
+> does not compile or link any FSL- or AGPL-licensed crate or package, reads
+> no file from an FSL- or AGPL-licensed directory, and does not build or
+> include any perception model. A check in this fork's CI enforces this.
+>
+> This fork is not affiliated with, sponsored or endorsed by Cua AI, Inc.
+> "Cua" is a trademark of Cua AI, Inc. (see
+> [legal/TRADEMARKS.md](legal/TRADEMARKS.md)); this fork uses the name only to
+> refer to the upstream project.
 
 <div align="center">
   <a href="https://cua.ai" target="_blank" rel="noopener noreferrer">

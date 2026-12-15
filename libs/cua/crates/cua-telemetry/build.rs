@@ -36,7 +36,11 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
     let out_dir = PathBuf::from(env::var("OUT_DIR").unwrap());
+    let teleport_targets = env::var_os("CARGO_FEATURE_TELEPORT_TARGETS").is_some();
     for (repo_path, name) in FILES {
+        if *name == "teleport-targets.json" && !teleport_targets {
+            continue;
+        }
         let repo = manifest_dir.join(repo_path);
         let source = if repo.exists() {
             repo

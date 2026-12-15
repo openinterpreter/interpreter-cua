@@ -1,0 +1,52 @@
+{
+  "packages": [
+    {
+      "id": "cua-driver-path",
+      "name": "cua-driver",
+      "version": "0.0.0",
+      "license": "MIT",
+      "source": null,
+      "manifest_path": "@ROOT@/libs/cua-driver/rust/crates/cua-driver/Cargo.toml"
+    },
+    {
+      "id": "serde-reg",
+      "name": "serde",
+      "version": "1.0.0",
+      "license": "MIT OR Apache-2.0",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "manifest_path": "/registry/serde/Cargo.toml"
+    },
+    {
+      "id": "copyleft-reg",
+      "name": "copyleft-model",
+      "version": "0.1.0",
+      "license": "AGPL-3.0-only",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "manifest_path": "/registry/copyleft-model/Cargo.toml"
+    },
+    {
+      "id": "dev-only-reg",
+      "name": "dev-only",
+      "version": "0.1.0",
+      "license": "GPL-3.0-only",
+      "source": "registry+https://github.com/rust-lang/crates.io-index",
+      "manifest_path": "/registry/dev-only/Cargo.toml"
+    }
+  ],
+  "resolve": {
+    "nodes": [
+      {
+        "id": "cua-driver-path",
+        "features": [],
+        "deps": [
+          { "pkg": "serde-reg", "dep_kinds": [{ "kind": null, "target": null }] },
+          { "pkg": "copyleft-reg", "dep_kinds": [{ "kind": null, "target": null }] },
+          { "pkg": "dev-only-reg", "dep_kinds": [{ "kind": "dev", "target": null }] }
+        ]
+      },
+      { "id": "serde-reg", "features": ["default"], "deps": [] },
+      { "id": "copyleft-reg", "features": [], "deps": [] },
+      { "id": "dev-only-reg", "features": [], "deps": [] }
+    ]
+  }
+}
