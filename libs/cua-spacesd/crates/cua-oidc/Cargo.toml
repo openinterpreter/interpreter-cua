@@ -23,7 +23,7 @@ data-encoding = "2"
 hex.workspace = true
 hmac.workspace = true
 # Keycloak access-token validation (JWKS), like cua-relay.
-jsonwebtoken = "9"
+jsonwebtoken = "10"
 native-tls.workspace = true
 postgres-native-tls = "0.5"
 rand.workspace = true
